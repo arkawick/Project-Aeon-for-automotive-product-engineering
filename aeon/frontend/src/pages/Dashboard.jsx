@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
-import { getIntegrationsStatus, getMemoryStatus, seedMemory } from '../lib/api.js'
+import { getIntegrationsStatus, getMemoryStatus, seedMemory, importFailuresCsv } from '../lib/api.js'
 import {
   LayoutDashboard, Bot, Zap, Link2, AlertTriangle, Network,
-  Database, Loader2, CheckCircle2, CircleOff, Sprout,
+  Database, Loader2, CheckCircle2, CircleOff, Sprout, Upload,
 } from 'lucide-react'
 
 const FEATURES = [
@@ -38,6 +38,9 @@ export default function Dashboard() {
   const [memory, setMemory] = useState(null)
   const [seeding, setSeeding] = useState(false)
   const [seedResult, setSeedResult] = useState(null)
+  const [importing, setImporting] = useState(false)
+  const [importResult, setImportResult] = useState(null)
+  const fileRef = useRef(null)
 
   function refresh() {
     getIntegrationsStatus().then(setIntegrations).catch(() => setIntegrations(null))
@@ -55,6 +58,22 @@ export default function Dashboard() {
       setSeedResult({ error: true })
     } finally {
       setSeeding(false)
+    }
+  }
+
+  async function importCsv(e) {
+    const file = e.target.files?.[0]
+    e.target.value = ''  // allow re-selecting the same file
+    if (!file) return
+    setImporting(true)
+    setImportResult(null)
+    try {
+      setImportResult(await importFailuresCsv(file))
+      refresh()
+    } catch (err) {
+      setImportResult({ error: err.response?.data?.detail || 'Import failed — is the backend up?' })
+    } finally {
+      setImporting(false)
     }
   }
 
@@ -99,12 +118,25 @@ export default function Dashboard() {
           {seeding ? <Loader2 size={13} className="animate-spin" /> : <Sprout size={13} />}
           Seed memory
         </button>
+        <input ref={fileRef} type="file" accept=".csv,text/csv" onChange={importCsv} className="hidden" />
+        <button onClick={() => fileRef.current?.click()} disabled={importing}
+          className="flex items-center gap-2 bg-aeon-cyan/10 hover:bg-aeon-cyan/20 border border-aeon-cyan/30 text-aeon-cyan rounded-lg px-4 py-2 text-xs font-medium transition-colors disabled:opacity-40">
+          {importing ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
+          Import warranty CSV
+        </button>
         {seedResult && !seedResult.error && (
           <span className="text-xs text-green-400 w-full sm:w-auto">
             Seeded {seedResult.seeded} records (chroma {seedResult.chromadb_stored}, neo4j {seedResult.neo4j_stored})
           </span>
         )}
         {seedResult?.error && <span className="text-xs text-red-400">Seed failed — is the backend up?</span>}
+        {importResult && !importResult.error && (
+          <span className="text-xs text-cyan-300 w-full sm:w-auto">
+            Imported {importResult.imported} claims (chroma {importResult.chromadb_stored}, neo4j {importResult.neo4j_stored})
+            {importResult.errors?.length > 0 && ` · ${importResult.errors.length} row(s) skipped`}
+          </span>
+        )}
+        {importResult?.error && <span className="text-xs text-red-400 w-full sm:w-auto">{importResult.error}</span>}
       </div>
 
       {/* Feature cards */}

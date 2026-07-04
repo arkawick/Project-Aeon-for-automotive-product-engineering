@@ -59,6 +59,7 @@ Backend and frontend mount source with hot reload (uvicorn --reload / Vite dev s
 | Change Impact `/impact` | component `coolant_pump`, change "Increase impeller speed by 15%" |
 | Design Analysis `/design` | same query, deep-review mode |
 | Co-Failure `/cofailure` | subsystem `powertrain` (generality cameo) |
+| Dashboard `/` | "Import warranty CSV" → `aeon/sample_data/warranty_claims.csv` (6 new claims become recallable memory live) |
 
 **Guaranteed memory-recall moment:** the impeller-speed query matches `wf_seed_004`
 (pump cavitation, P310) and `wf_seed_007` (same mode recurring on P290) in ChromaDB,
