@@ -25,7 +25,7 @@ from typing import Any, AsyncIterator
 
 import anthropic
 
-from core.instances import chroma as chroma_store
+from services.rerank import recall
 from data.thermal_domain import (
     COMPONENTS, NODE_COLORS, RISK_COLOR,
     get_component, downstream_of, records_for_component, simulations_for_component,
@@ -138,14 +138,25 @@ async def analyze_design_impact(component_id: str, change: str) -> AsyncIterator
            "message": f"{len(sims)} simulation result(s) attached." if sims else "No simulations on file for this component.",
            "failing": [s["sim_id"] for s in sims if s["status"] == "fail"]}
 
-    # 4. Memory recall — the signature moment
-    memory_matches = await chroma_store.search_similar(f"{comp['name']}: {change}", top_k=3)
-    strong = [m for m in memory_matches if m.get("similarity", 0) >= 0.6]
+    # 4. Memory recall — the signature moment (two-stage: vector + field re-rank)
+    memory_matches, recall_meta = await recall(
+        f"{comp['name']}: {change}",
+        context={"component": comp["id"], "subsystem": comp["subsystem"]},
+        top_k=3,
+        require_fix_evidence=True,
+        return_meta=True,
+    )
+    # Threshold on the blended (vector+field) scale — see services/rerank.py
+    strong = [m for m in memory_matches if m.get("similarity", 0) >= 0.45]
     if strong:
         best = strong[0]
+        msg = f"Failure memory recall: matches {best['id']} at {int(best['similarity']*100)}% similarity."
+        if recall_meta["used_fallback"]:
+            msg += f" ({recall_meta['filter_message']})"
         yield {"type": "step", "step": "memory_recall",
-               "message": f"Failure memory recall: matches {best['id']} at {int(best['similarity']*100)}% similarity.",
-               "matches": strong}
+               "message": msg,
+               "matches": strong,
+               "used_fallback": recall_meta["used_fallback"]}
         for m in strong:
             if not any(n["id"] == m["id"] for n in nodes):
                 nodes.append(_node(m["id"], f"memory: {m['id']}", "FailureRecord", similarity=m["similarity"]))

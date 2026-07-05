@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from typing import Any
 
 from core.instances import chroma
+from services.rerank import recall
 from data.thermal_domain import FAILURE_RECORDS, COMPONENTS, SIMULATIONS
 
 router = APIRouter(prefix="/failures", tags=["failures"])
@@ -32,9 +33,10 @@ async def list_failures(subsystem: str = "", limit: int = 50) -> list[dict[str, 
 
 
 @router.get("/similar")
-async def similar_failures(q: str, top_k: int = 5) -> list[dict[str, Any]]:
-    """Semantic search over failure memory."""
-    return await chroma.search_similar(q, top_k)
+async def similar_failures(q: str, top_k: int = 5, component: str = "") -> list[dict[str, Any]]:
+    """Two-stage search over failure memory (vector recall + field re-rank)."""
+    context = {"component": component} if component else None
+    return await recall(q, context=context, top_k=top_k)
 
 
 @router.get("/components")

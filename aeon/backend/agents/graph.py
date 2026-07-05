@@ -23,6 +23,7 @@ from langgraph.graph import StateGraph, END, START
 
 from core.instances import chroma as chroma_store, neo4j as neo4j_store
 from data import thermal_domain
+from services.rerank import recall
 
 MODEL_ID = os.getenv("CLAUDE_MODEL_ID", "claude-opus-4-8")
 
@@ -88,7 +89,7 @@ def _extract_component_ids(query: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 async def _search_failure_memory(query: str, top_k: int = 3) -> list[dict[str, Any]]:
-    return await chroma_store.search_similar(query, top_k)
+    return await recall(query, top_k=top_k)
 
 async def _query_failure_graph(component_id: str) -> dict[str, Any]:
     result = await neo4j_store.find_failure_modes(component_id)
@@ -202,16 +203,30 @@ RESULT_SCHEMA_SNIPPET = """\
   "summary": "2-3 sentence engineering assessment of the proposed design/change",
   "risk_score": 78,
   "risk_level": "HIGH",
-  "confidence": 85,
+  "confidence": 60,
   "predicted_failure_modes": [
     {"mode": "pump_cavitation_erosion", "likelihood": "high", "rationale": "..."}
   ],
+  "probability_distribution": {"pump_cavitation_erosion": "60%", "control_oscillation": "25%", "other_causes": "15%"},
+  "alternative_possibilities": ["other possible failure path 1", "other possible failure path 2"],
+  "caveat": "Pattern analysis from N similar historical records — hypotheses to validate, not a diagnosis.",
   "design_recommendations": ["recommendation 1", "recommendation 2"],
   "similar_failures": ["wf_seed_004"],
   "memory_match": {"id": "wf_seed_004", "time_ago": "8 months ago", "corrective_action": "..."},
   "affected_components": ["coolant_pump", "water_jacket"],
   "actions_taken": []
 }"""
+
+PROBABILISTIC_RULES = """\
+CRITICAL SAFETY RULES — USE PROBABILISTIC LANGUAGE:
+- NEVER state "the failure will be X" — say "MOST LIKELY failure mode is X (seen in N of M similar records)"
+- Attach a frequency or probability to every predicted failure mode
+- Fill probability_distribution so the shares sum to ~100% (include "other_causes")
+- Always list alternative_possibilities and include the caveat field
+- confidence must be MODERATE at best (<=70) — this is pattern analysis over historical records, not a diagnosis
+- Base every claim on the provided evidence with record ids; do NOT invent failures or fixes
+- Historical corrective actions: the METHODOLOGY is timeless, but specific values (pressures, speeds, part revisions) may be stale — recommend re-validating them, citing whether the source record is recent or old
+"""
 
 SYSTEM_PROMPT = f"""\
 You are Aeon, an AI design-reliability engineer for automotive thermal-management
@@ -225,11 +240,13 @@ Your job:
 3. Recommend concrete design improvements to prevent the predicted failures.
 
 IMPORTANT — Memory matching:
-If the pre-loaded failure memory below contains a match with similarity >= 0.75,
+If the pre-loaded failure memory below contains a match with similarity >= 50%,
 you MUST reference it explicitly in the summary using this exact format:
   "This matches warranty record {{id}} from {{timeago}} — {{brief description of what matched}}"
 Example: "This matches warranty record wf_seed_004 from 8 months ago — same pump
 speed increase that erased NPSH margin and caused cavitation erosion on P310."
+
+{PROBABILISTIC_RULES}
 
 When you have sufficient evidence, respond with ONLY a JSON object (no markdown
 fences, no prose) with these exact keys:
@@ -237,6 +254,20 @@ fences, no prose) with these exact keys:
 risk_level is HIGH (>=70), MEDIUM (40-69) or LOW (<40).
 Set memory_match to null if no strong match was found.
 """
+
+VALIDATION_ROADMAP_SNIPPET = """\
+  "validation_roadmap": {
+    "tests_to_perform": [
+      {"name": "NPSH margin rig test at 105C coolant", "frequency": "2/3 similar records", "priority": "HIGH", "rationale": "..."}
+    ],
+    "simulations_to_rerun": [
+      {"name": "sim_cfd_012 at new operating point", "priority": "HIGH", "rationale": "..."}
+    ],
+    "components_to_review": [
+      {"component": "hose_lower", "priority": "MEDIUM", "reason": "suction-side pressure sensitivity"}
+    ],
+    "experts_to_consult": ["role or team implied by past records, e.g. pump supplier quality team"]
+  },"""
 
 DEEP_RESEARCH_PROMPT = f"""\
 You are Aeon, an AI design-reliability research agent conducting a DEEP DESIGN REVIEW.
@@ -247,12 +278,20 @@ Your mission is exhaustive — do NOT stop at the first answer. You must:
 3. Pull simulation results for the primary component
 4. Cross-reference ALL findings before concluding
 
+{PROBABILISTIC_RULES}
+
+Your report must tell an engineer NEW to this design WHERE TO START and HOW TO
+VALIDATE — that is the validation_roadmap: concrete tests, simulations to re-run,
+and components to review before design freeze, each with priority and a rationale
+grounded in how often that check mattered in the similar records (frequency).
+
 When fully investigated, respond with ONLY a JSON object with the keys below, plus
-"title" and "executive_summary" fields:
+"title", "executive_summary", and "validation_roadmap" fields:
+{VALIDATION_ROADMAP_SNIPPET}
 {RESULT_SCHEMA_SNIPPET}
 
 IMPORTANT — Memory matching:
-If failure memory contains a match with similarity >= 0.75, you MUST cite it:
+If failure memory contains a match with similarity >= 50%, you MUST cite it:
   "This matches warranty record {{id}} from {{timeago}} — {{what matched}}"
 Set memory_match to null if no strong match was found.
 """
@@ -317,9 +356,18 @@ async def search_memory_node(state: AgentState) -> dict:
     query = state["query"]
     events: list[dict] = [{"type": "node_start", "node": "search_memory", "message": "Searching failure memory..."}]
 
-    chroma_hits = await chroma_store.search_similar(query, top_k=3)
-
+    # Two-stage retrieval: use explicit context when given, else mine the
+    # component from the query text so field re-ranking still applies.
     component_ids = _extract_component_ids(query)
+    ctx = dict(state.get("context") or {})
+    if "component" not in ctx and component_ids:
+        ctx["component"] = component_ids[0]
+        comp = thermal_domain.get_component(component_ids[0])
+        if comp:
+            ctx.setdefault("subsystem", comp["subsystem"])
+    chroma_hits, recall_meta = await recall(
+        query, context=ctx, top_k=3, require_fix_evidence=True, return_meta=True
+    )
     graph_results: list[dict] = []
     for cid in component_ids[:3]:
         r = await neo4j_store.find_failure_modes(cid)
@@ -355,18 +403,20 @@ async def search_memory_node(state: AgentState) -> dict:
 
     memory_context = "\n".join(memory_parts)
 
-    best_match = memory_matches[0] if memory_matches and memory_matches[0]["similarity"] >= 0.75 else None
+    # Threshold on the blended (vector+field) rerank scale, not raw cosine
+    best_match = memory_matches[0] if memory_matches and memory_matches[0]["similarity"] >= 0.5 else None
     events.append({
         "type": "memory_results",
         "chroma_hits": len(chroma_hits),
         "graph_patterns": len(graph_results),
         "best_match": best_match,
         "similar_failure_ids": [m["id"] for m in memory_matches],
+        "used_fallback": recall_meta["used_fallback"],
         "message": (
             f"Found strong match: {best_match['id']} ({best_match['time_ago']})"
             if best_match else
             f"Found {len(chroma_hits)} related failure record(s) in memory."
-        ),
+        ) + (f" — {recall_meta['filter_message']}" if recall_meta["used_fallback"] else ""),
     })
 
     return {
@@ -514,7 +564,7 @@ async def synthesize_node(state: AgentState) -> dict:
 
     if "memory_match" not in result and memory_matches:
         best = memory_matches[0]
-        if best["similarity"] >= 0.75:
+        if best["similarity"] >= 0.5:
             result["memory_match"] = best
 
     result["memory_matches"] = memory_matches
@@ -532,19 +582,16 @@ async def synthesize_node(state: AgentState) -> dict:
     return {"result": result, "events": events}
 
 
-async def memory_writer_node(state: AgentState) -> dict:
-    """Store every analysis back to ChromaDB + Neo4j so the agent learns."""
-    result = state.get("result", {})
-    query = state.get("query", "")
-    context = state.get("context", {})
-    events: list[dict] = [{"type": "node_start", "node": "memory_writer", "message": "Storing analysis to memory..."}]
+async def store_analysis_to_memory(result: dict, query: str, context: dict) -> str | None:
+    """Write an analysis result back to ChromaDB + Neo4j. Returns the record id,
+    or None when there was nothing to store / stores are down.
 
+    Shared by the graph's memory_writer node AND the mock path, so the Risk
+    Register fills up even without an API key."""
     summary = result.get("summary", "")
     recommendations = result.get("design_recommendations", [])
-
     if not summary or not recommendations:
-        events.append({"type": "memory_written", "stored": False, "message": "Nothing to store."})
-        return {"events": events}
+        return None
 
     record_id = f"aeon_{uuid.uuid4().hex[:8]}"
     now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -569,6 +616,8 @@ async def memory_writer_node(state: AgentState) -> dict:
             "failure_mode": failure_mode,
             "platform": context.get("platform", "unreleased"),
             "confidence": result.get("confidence", 0),
+            "risk_score": result.get("risk_score", 0),
+            "risk_level": result.get("risk_level", "MEDIUM"),
             "created_at": now,
             "detected_stage": "design",
         },
@@ -581,13 +630,20 @@ async def memory_writer_node(state: AgentState) -> dict:
         corrective_action=corrective,
         severity=result.get("risk_level", "MEDIUM").lower(),
     )
+    return record_id if (chroma_ok or neo4j_ok) else None
 
-    events.append({
-        "type": "memory_written",
-        "record_id": record_id,
-        "stored": chroma_ok or neo4j_ok,
-        "message": f"Stored as {record_id}",
-    })
+
+async def memory_writer_node(state: AgentState) -> dict:
+    """Store every analysis back to ChromaDB + Neo4j so the agent learns."""
+    result = state.get("result", {})
+    events: list[dict] = [{"type": "node_start", "node": "memory_writer", "message": "Storing analysis to memory..."}]
+
+    record_id = await store_analysis_to_memory(result, state.get("query", ""), state.get("context", {}))
+    if record_id:
+        events.append({"type": "memory_written", "record_id": record_id, "stored": True,
+                       "message": f"Stored as {record_id}"})
+    else:
+        events.append({"type": "memory_written", "stored": False, "message": "Nothing to store."})
     return {"events": events}
 
 # ---------------------------------------------------------------------------
@@ -647,7 +703,20 @@ _MOCK_RESULT = {
     ),
     "risk_score": 78,
     "risk_level": "HIGH",
-    "confidence": 88,
+    "confidence": 62,
+    "probability_distribution": {
+        "pump_cavitation_erosion": "60%",
+        "control_oscillation_from_flow_instability": "25%",
+        "other_causes": "15%",
+    },
+    "alternative_possibilities": [
+        "Impeller supplier tolerance drift could produce similar flow loss without cavitation",
+        "Air ingestion from a degraded expansion-tank cap can mimic cavitation symptoms (see wf_seed_012)",
+    ],
+    "caveat": (
+        "Pattern analysis from 2 similar historical records — treat these as hypotheses "
+        "to validate, not a diagnosis. This design may fail differently."
+    ),
     "predicted_failure_modes": [
         {"mode": "pump_cavitation_erosion", "likelihood": "high",
          "rationale": "CFD sim_cfd_012 predicts inlet pressure below vapor pressure above 6200 rpm; identical field failure on P310 and P290."},
@@ -692,6 +761,26 @@ _MOCK_RESULT = {
 
 _MOCK_RESEARCH_RESULT = {
     **_MOCK_RESULT,
+    "validation_roadmap": {
+        "tests_to_perform": [
+            {"name": "NPSH margin rig test at 105C coolant, full speed map", "frequency": "2/2 similar records",
+             "priority": "HIGH", "rationale": "Both prior cavitation campaigns lacked a hot-coolant NPSH check before release"},
+            {"name": "Suction-side pressure sweep across P290/P310 hose routings", "frequency": "1/2 similar records",
+             "priority": "HIGH", "rationale": "wf_seed_007 recurred because the longer P290 suction run was never re-checked"},
+            {"name": "200h erosion endurance at worst-case operating point", "frequency": "1/2 similar records",
+             "priority": "MEDIUM", "rationale": "Confirms impeller material margin if cavitation onset is marginal"},
+        ],
+        "simulations_to_rerun": [
+            {"name": "sim_cfd_012 at the proposed +15% speed and 1.6 bar precharge", "priority": "HIGH",
+             "rationale": "Existing run already predicts cavitation onset at 6200 rpm — must be re-run with mitigations"},
+        ],
+        "components_to_review": [
+            {"component": "hose_lower", "priority": "HIGH", "reason": "Suction-side pressure drop directly sets NPSH margin (see wc_2026_0116 liner collapse)"},
+            {"component": "expansion_tank", "priority": "MEDIUM", "reason": "Precharge increase to 1.6 bar depends on cap holding spec (wf_seed_012)"},
+            {"component": "thermal_ecu", "priority": "MEDIUM", "reason": "Speed-map gating logic is the software mitigation path"},
+        ],
+        "experts_to_consult": ["Pump supplier quality team (per wf_seed_004 RCA)", "P290 platform thermal calibration owner"],
+    },
     "title": "Coolant Pump Impeller Speed Increase — Cavitation Risk Assessment",
     "executive_summary": (
         "The proposed 15% impeller speed increase for improved coolant flow reproduces the exact "
@@ -706,7 +795,12 @@ _MOCK_RESEARCH_RESULT = {
 async def run_graph(query: str, context: dict = {}, mode: str = "quick") -> dict[str, Any]:
     """Run the full LangGraph agent and return the structured result."""
     if not os.getenv("ANTHROPIC_API_KEY", "").strip():
-        return _MOCK_RESEARCH_RESULT if mode == "research" else _MOCK_RESULT
+        mock = _MOCK_RESEARCH_RESULT if mode == "research" else _MOCK_RESULT
+        try:
+            await store_analysis_to_memory(mock, query, context)  # register still fills in mock mode
+        except Exception:
+            pass
+        return mock
 
     try:
         initial: AgentState = {
@@ -748,7 +842,12 @@ async def stream_graph(query: str, context: dict = {}, mode: str = "quick") -> A
         yield {"type": "claude_response", "stop_reason": "end_turn", "tool_calls": [], "message": "AI is synthesizing..."}
         yield {"type": "node_start", "node": "synthesize", "message": "Synthesizing risk assessment..."}
         yield {"type": "result", "content": mock_result, "message": "Risk assessment complete (mock)."}
-        yield {"type": "memory_written", "stored": True, "message": "Stored as aeon_mock0001"}
+        try:
+            record_id = await store_analysis_to_memory(mock_result, query, context)
+        except Exception:
+            record_id = None
+        yield {"type": "memory_written", "stored": bool(record_id),
+               "message": f"Stored as {record_id}" if record_id else "Memory store unavailable."}
         return
 
     try:

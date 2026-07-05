@@ -2,8 +2,14 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { streamDesignAnalysis, streamDesignResearch } from '../lib/api.js'
 import {
   Bot, Loader2, Send, Brain, ShieldAlert, AlertTriangle, CheckCircle,
-  Wrench, ListChecks, Sparkles,
+  Wrench, ListChecks, Sparkles, Percent, Info, Map, FlaskConical, Users,
 } from 'lucide-react'
+
+const PRIORITY_STYLE = {
+  HIGH:   'bg-red-500/10 text-red-400',
+  MEDIUM: 'bg-amber-500/10 text-amber-400',
+  LOW:    'bg-slate-500/10 text-slate-400',
+}
 
 const RISK_STYLES = {
   HIGH:   { text: 'text-red-400',   bg: 'bg-red-500/10',   border: 'border-red-500/30' },
@@ -171,6 +177,43 @@ export default function DesignAnalysis() {
             <p className="text-sm text-slate-200 leading-relaxed">
               {result.executive_summary || result.summary}
             </p>
+
+            {/* Probability distribution — probabilistic, not diagnostic */}
+            {result.probability_distribution && Object.keys(result.probability_distribution).length > 0 && (
+              <div className="mt-3 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-xs text-slate-400">
+                  <Percent size={11} />
+                  <span className="font-semibold uppercase tracking-wide">Failure probability distribution</span>
+                </div>
+                {Object.entries(result.probability_distribution).map(([cause, pct]) => {
+                  const num = parseInt(String(pct)) || 0
+                  return (
+                    <div key={cause} className="flex items-center gap-2 text-xs">
+                      <span className="w-56 truncate font-mono text-slate-300">{cause.replace(/_/g, ' ')}</span>
+                      <div className="flex-1 h-1.5 rounded bg-black/30 overflow-hidden">
+                        <div className={`h-full rounded ${num >= 50 ? 'bg-red-400' : num >= 25 ? 'bg-amber-400' : 'bg-slate-500'}`}
+                          style={{ width: `${Math.min(num, 100)}%` }} />
+                      </div>
+                      <span className="w-10 text-right font-mono text-slate-400">{pct}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+
+            {result.alternative_possibilities?.length > 0 && (
+              <div className="mt-2.5 text-xs text-slate-400">
+                <span className="text-slate-500">Also consider: </span>
+                {result.alternative_possibilities.join(' · ')}
+              </div>
+            )}
+
+            {result.caveat && (
+              <div className="mt-2.5 flex items-start gap-2 text-xs text-slate-500 italic">
+                <Info size={12} className="mt-0.5 shrink-0" />
+                <span>{result.caveat}</span>
+              </div>
+            )}
           </div>
 
           {/* Memory match — the recall moment */}
@@ -231,6 +274,85 @@ export default function DesignAnalysis() {
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* Validation roadmap (deep-review mode) — where to start before design freeze */}
+          {result.validation_roadmap && (
+            <div className="bg-aeon-surface border border-aeon-border rounded-xl p-4 space-y-4">
+              <div className="flex items-center gap-2">
+                <Map size={14} className="text-aeon-cyan" />
+                <span className="text-xs font-bold uppercase tracking-wide text-slate-300">Validation roadmap — where to start</span>
+              </div>
+
+              {result.validation_roadmap.tests_to_perform?.length > 0 && (
+                <div>
+                  <p className="text-xs text-slate-500 font-semibold mb-1.5 flex items-center gap-1.5">
+                    <ListChecks size={11} /> Tests to perform
+                  </p>
+                  <div className="space-y-1.5">
+                    {result.validation_roadmap.tests_to_perform.map((t, i) => (
+                      <div key={i} className="flex items-start gap-2 text-xs">
+                        <span className={`shrink-0 px-1.5 py-0.5 rounded font-mono ${PRIORITY_STYLE[t.priority] || PRIORITY_STYLE.LOW}`}>
+                          {t.priority}
+                        </span>
+                        <div className="min-w-0">
+                          <span className="text-slate-200">{t.name}</span>
+                          {t.frequency && <span className="text-slate-500"> · {t.frequency}</span>}
+                          {t.rationale && <p className="text-slate-500 leading-relaxed">{t.rationale}</p>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {result.validation_roadmap.simulations_to_rerun?.length > 0 && (
+                <div>
+                  <p className="text-xs text-slate-500 font-semibold mb-1.5 flex items-center gap-1.5">
+                    <FlaskConical size={11} /> Simulations to re-run
+                  </p>
+                  <div className="space-y-1.5">
+                    {result.validation_roadmap.simulations_to_rerun.map((s, i) => (
+                      <div key={i} className="flex items-start gap-2 text-xs">
+                        <span className={`shrink-0 px-1.5 py-0.5 rounded font-mono ${PRIORITY_STYLE[s.priority] || PRIORITY_STYLE.LOW}`}>
+                          {s.priority}
+                        </span>
+                        <div className="min-w-0">
+                          <span className="text-slate-200 font-mono">{s.name}</span>
+                          {s.rationale && <p className="text-slate-500 leading-relaxed">{s.rationale}</p>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {result.validation_roadmap.components_to_review?.length > 0 && (
+                <div>
+                  <p className="text-xs text-slate-500 font-semibold mb-1.5 flex items-center gap-1.5">
+                    <Wrench size={11} /> Components to review
+                  </p>
+                  <div className="space-y-1">
+                    {result.validation_roadmap.components_to_review.map((c, i) => (
+                      <div key={i} className="flex items-start gap-2 text-xs">
+                        <span className={`shrink-0 px-1.5 py-0.5 rounded font-mono ${PRIORITY_STYLE[c.priority] || PRIORITY_STYLE.LOW}`}>
+                          {c.priority}
+                        </span>
+                        <span className="text-slate-200 font-mono">{c.component}</span>
+                        {c.reason && <span className="text-slate-500">— {c.reason}</span>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {result.validation_roadmap.experts_to_consult?.length > 0 && (
+                <div className="flex items-start gap-2 text-xs text-slate-400 pt-1 border-t border-aeon-border/50">
+                  <Users size={11} className="mt-0.5 shrink-0 text-slate-500" />
+                  <span><span className="text-slate-500">Consult: </span>{result.validation_roadmap.experts_to_consult.join(' · ')}</span>
+                </div>
+              )}
             </div>
           )}
 

@@ -20,6 +20,11 @@ export function streamDesignResearch(query) {
   return new EventSource(`/api/design/research/stream?query=${encodeURIComponent(query)}`)
 }
 
+export async function getRiskRegister() {
+  const { data } = await api.get('/design/register')
+  return data
+}
+
 // Design change impact (blast-radius equivalent)
 export function streamImpact(component, change) {
   return new EventSource(
@@ -62,6 +67,27 @@ export async function importFailuresCsv(file) {
   const { data } = await api.post('/memory/import', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   })
+  return data
+}
+
+// Live ingestion
+export async function startFeed() {
+  const { data } = await api.post('/ingest/feed/start')
+  return data
+}
+
+export async function stopFeed() {
+  const { data } = await api.post('/ingest/feed/stop')
+  return data
+}
+
+export async function getFeedStatus() {
+  const { data } = await api.get('/ingest/feed/status')
+  return data
+}
+
+export async function getIngestLog(limit = 50) {
+  const { data } = await api.get(`/ingest/log?limit=${limit}`)
   return data
 }
 

@@ -1,18 +1,43 @@
 import { NavLink } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { getFeedStatus } from '../lib/api.js'
 import {
-  LayoutDashboard, Bot, Zap, Link2, AlertTriangle, Network,
+  LayoutDashboard, Bot, Zap, Link2, AlertTriangle, Network, ClipboardList, PlugZap,
+  ExternalLink, Circle, Ticket,
 } from 'lucide-react'
 
-const coreItems = [
-  { to: '/',         label: 'Dashboard',        icon: LayoutDashboard },
-  { to: '/design',   label: 'Design Analysis',  icon: Bot },
-  { to: '/failures', label: 'Failure Records',  icon: AlertTriangle },
-]
+const PMS_URL = 'http://localhost:8000/pms'
 
-const aiItems = [
-  { to: '/impact',    label: 'Change Impact',    icon: Zap },
-  { to: '/cofailure', label: 'Co-Failure',       icon: Link2 },
-  { to: '/graph',     label: 'Knowledge Graph',  icon: Network },
+const sections = [
+  {
+    label: 'Overview',
+    items: [
+      { to: '/', label: 'Dashboard', icon: LayoutDashboard },
+    ],
+  },
+  {
+    label: 'Ingestion',
+    items: [
+      { to: '/sources', label: 'Data Sources', icon: PlugZap },
+      { external: true, href: PMS_URL, label: 'PMS Console', icon: Ticket },
+    ],
+  },
+  {
+    label: 'Engineering',
+    items: [
+      { to: '/design',   label: 'Design Analysis',  icon: Bot },
+      { to: '/register', label: 'Risk Register',    icon: ClipboardList },
+      { to: '/failures', label: 'Failure Records',  icon: AlertTriangle },
+    ],
+  },
+  {
+    label: 'AI Intelligence',
+    items: [
+      { to: '/impact',    label: 'Change Impact',    icon: Zap },
+      { to: '/cofailure', label: 'Co-Failure',       icon: Link2 },
+      { to: '/graph',     label: 'Knowledge Graph',  icon: Network },
+    ],
+  },
 ]
 
 function NavItem({ to, label, icon: Icon }) {
@@ -35,6 +60,28 @@ function NavItem({ to, label, icon: Icon }) {
   )
 }
 
+function ExternalItem({ href, label, icon: Icon, online }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title="External application (opens in a new tab)"
+      className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-400 hover:text-white hover:bg-white/5 transition-colors"
+    >
+      <Icon size={18} />
+      <span>{label}</span>
+      <ExternalLink size={11} className="ml-auto text-slate-600" />
+      {online !== null && (
+        <Circle
+          size={6}
+          className={online ? 'text-green-400 fill-green-400' : 'text-slate-600 fill-slate-600'}
+        />
+      )}
+    </a>
+  )
+}
+
 function SectionLabel({ children }) {
   return (
     <p className="px-3 pt-4 pb-1 text-xs font-semibold uppercase tracking-wider text-slate-600">
@@ -44,6 +91,15 @@ function SectionLabel({ children }) {
 }
 
 export default function Sidebar() {
+  const [pmsOnline, setPmsOnline] = useState(null)
+
+  useEffect(() => {
+    // PMS console is served by the backend, so backend reachability = console up
+    getFeedStatus()
+      .then(() => setPmsOnline(true))
+      .catch(() => setPmsOnline(false))
+  }, [])
+
   return (
     <aside className="w-64 bg-aeon-surface border-r border-aeon-border flex flex-col shrink-0">
       {/* Logo */}
@@ -61,17 +117,18 @@ export default function Sidebar() {
 
       {/* Nav */}
       <nav className="flex-1 px-3 py-3 overflow-y-auto">
-        <SectionLabel>Engineering</SectionLabel>
-        <div className="space-y-0.5">
-          {coreItems.map(item => <NavItem key={item.to} {...item} />)}
-        </div>
-
-        <div className="mt-3 border-t border-aeon-border/50 pt-1">
-          <SectionLabel>AI Intelligence</SectionLabel>
-          <div className="space-y-0.5">
-            {aiItems.map(item => <NavItem key={item.to} {...item} />)}
+        {sections.map((section, i) => (
+          <div key={section.label} className={i > 0 ? 'mt-3 border-t border-aeon-border/50 pt-1' : ''}>
+            <SectionLabel>{section.label}</SectionLabel>
+            <div className="space-y-0.5">
+              {section.items.map(item =>
+                item.external
+                  ? <ExternalItem key={item.href} {...item} online={pmsOnline} />
+                  : <NavItem key={item.to} {...item} />
+              )}
+            </div>
           </div>
-        </div>
+        ))}
       </nav>
 
       {/* Footer */}

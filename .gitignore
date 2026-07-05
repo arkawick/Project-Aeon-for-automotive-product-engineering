@@ -5,3 +5,6 @@ dist/
 .env
 aeon/backend/.env
 .vite/
+
+# Private reference material
+reference/

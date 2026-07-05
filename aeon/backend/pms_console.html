@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PMS — Problem Management System</title>
+<style>
+  /* Deliberately NOT Aeon's design language: light, corporate, boxy. */
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Segoe UI", Arial, sans-serif; }
+  body { background: #eef1f5; color: #1f2937; min-height: 100vh; }
+  .topbar { background: #10316b; color: #fff; padding: 14px 28px; display: flex; align-items: center; gap: 14px; }
+  .topbar .logo { background: #fff; color: #10316b; font-weight: 800; padding: 4px 10px; border-radius: 4px; letter-spacing: 1px; }
+  .topbar small { opacity: .75; }
+  .wrap { max-width: 780px; margin: 28px auto; padding: 0 16px; }
+  .card { background: #fff; border: 1px solid #d7dce3; border-radius: 6px; box-shadow: 0 1px 3px rgba(16,49,107,.08); }
+  .card h2 { font-size: 15px; padding: 14px 18px; border-bottom: 1px solid #e5e9ef; color: #10316b; }
+  form { padding: 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .full { grid-column: 1 / -1; }
+  label { display: block; font-size: 12px; font-weight: 600; color: #4b5563; margin-bottom: 4px; }
+  input, select, textarea { width: 100%; border: 1px solid #c8cfd9; border-radius: 4px; padding: 8px 10px; font-size: 13px; background: #fbfcfe; }
+  textarea { resize: vertical; min-height: 58px; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid #10316b33; border-color: #10316b; }
+  .actions { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; margin-top: 4px; }
+  button { border: 0; border-radius: 4px; padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .primary { background: #10316b; color: #fff; } .primary:hover { background: #0c2451; }
+  .ghost { background: #eef1f5; color: #10316b; border: 1px solid #c8cfd9; }
+  .banner { margin: 0 18px 18px; padding: 12px 14px; border-radius: 4px; font-size: 13px; display: none; }
+  .banner.ok { display: block; background: #e8f7ee; border: 1px solid #34a85e66; color: #14683a; }
+  .banner.err { display: block; background: #fdeceb; border: 1px solid #d9534f66; color: #942a25; }
+  .meta { padding: 10px 18px 16px; font-size: 11px; color: #8a94a3; }
+  .pill { display: inline-block; font-size: 11px; background: #e5ecf7; color: #10316b; border-radius: 999px; padding: 2px 10px; margin-left: 8px; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <span class="logo">PMS</span>
+    <div>
+      <div style="font-weight:600">Problem Management System</div>
+      <small>Quality &amp; Warranty Tickets — demo console</small>
+    </div>
+    <span class="pill" style="margin-left:auto">connected to Aeon ingestion API</span>
+  </div>
+
+  <div class="wrap">
+    <div class="card">
+      <h2>New Quality Ticket <span id="ticketNo" style="color:#8a94a3;font-weight:400"></span></h2>
+      <div id="banner" class="banner"></div>
+      <form id="claimForm">
+        <div>
+          <label>Component</label>
+          <select name="component" required>
+            <option value="coolant_pump">Electric Coolant Pump</option>
+            <option value="thermostat">Map-Controlled Thermostat</option>
+            <option value="radiator" selected>Main Radiator</option>
+            <option value="cooling_fan">PWM Cooling Fan</option>
+            <option value="hose_upper">Upper Radiator Hose</option>
+            <option value="hose_lower">Lower Radiator Hose</option>
+            <option value="heater_core">Heater Core</option>
+            <option value="ect_sensor">Coolant Temp Sensor</option>
+            <option value="egr_cooler">EGR Cooler</option>
+            <option value="battery_plate">Battery Cooling Plate</option>
+            <option value="coolant_heater">PTC Coolant Heater</option>
+            <option value="turbocharger">Turbocharger</option>
+            <option value="fuel_injector">Fuel Injector</option>
+            <option value="timing_chain">Timing Chain</option>
+          </select>
+        </div>
+        <div>
+          <label>Subsystem</label>
+          <select name="subsystem">
+            <option value="thermal" selected>Thermal Management</option>
+            <option value="powertrain">Powertrain</option>
+          </select>
+        </div>
+        <div>
+          <label>Platform</label>
+          <select name="platform">
+            <option>P310 sedan</option>
+            <option>P290 SUV</option>
+            <option>E120 EV crossover</option>
+          </select>
+        </div>
+        <div>
+          <label>Severity</label>
+          <select name="severity">
+            <option>low</option><option selected>medium</option><option>high</option><option>critical</option>
+          </select>
+        </div>
+        <div class="full">
+          <label>Problem Description *</label>
+          <textarea name="description" required placeholder="What is failing, where, under which conditions"></textarea>
+        </div>
+        <div class="full">
+          <label>Root Cause (8D / analysis result) *</label>
+          <textarea name="root_cause" required placeholder="Confirmed or suspected technical root cause"></textarea>
+        </div>
+        <div class="full">
+          <label>Corrective Action</label>
+          <textarea name="corrective_action" placeholder="Fix / countermeasure released (leave empty if open)"></textarea>
+        </div>
+        <div>
+          <label>Failure Mode (code)</label>
+          <input name="failure_mode" placeholder="e.g. radiator_fin_erosion" />
+        </div>
+        <div>
+          <label>Miles at Failure</label>
+          <input name="miles_at_failure" type="number" min="0" value="20000" />
+        </div>
+        <div>
+          <label>Claim Count</label>
+          <input name="claims" type="number" min="0" value="1" />
+        </div>
+        <div>
+          <label>Warranty Cost (USD)</label>
+          <input name="warranty_cost_usd" type="number" min="0" value="0" />
+        </div>
+        <div class="actions">
+          <button type="submit" class="primary">Submit ticket → Aeon</button>
+          <button type="button" class="ghost" id="sampleBtn">Fill sample ticket</button>
+        </div>
+      </form>
+      <p class="meta">
+        On submit this console POSTs the ticket to <code>POST /api/ingest/claim</code> on the
+        Aeon ingestion API — the same integration a production problem-management system uses.
+      </p>
+    </div>
+  </div>
+
+<script>
+  const form = document.getElementById('claimForm');
+  const banner = document.getElementById('banner');
+  document.getElementById('ticketNo').textContent =
+    '#Q-' + new Date().getFullYear() + '-' + String(Math.floor(Math.random()*9000)+1000);
+
+  const SAMPLES = [
+    { component:'radiator', subsystem:'thermal', platform:'P290 SUV', severity:'medium',
+      failure_mode:'radiator_fin_erosion', miles_at_failure:22000, claims:18, warranty_cost_usd:12400,
+      description:'Radiator fin erosion from road debris reported across fleet vehicles in gravel-road regions',
+      root_cause:'Fin density increased in front module redesign without reinstating the debris screen',
+      corrective_action:'Debris screen reinstated in front module; fin material upgraded' },
+    { component:'ect_sensor', subsystem:'thermal', platform:'P310 sedan', severity:'high',
+      failure_mode:'sensor_seal_leak', miles_at_failure:31500, claims:44, warranty_cost_usd:19800,
+      description:'Coolant temperature sensor seal weeping coolant into connector cavity causing signal faults',
+      root_cause:'Sensor body seal groove tolerance stack allows seal extrusion under pressure cycling',
+      corrective_action:'Seal groove tolerance tightened; backup O-ring added' },
+    { component:'turbocharger', subsystem:'powertrain', platform:'P310 sedan', severity:'high',
+      failure_mode:'actuator_rod_corrosion', miles_at_failure:27800, claims:9, warranty_cost_usd:15300,
+      description:'Wastegate actuator rod corroding in road-salt markets causing sticking and overboost faults',
+      root_cause:'Rod coating specification insufficient for de-icing salt exposure',
+      corrective_action:'' },
+  ];
+  let sampleIdx = 0;
+  document.getElementById('sampleBtn').onclick = () => {
+    const s = SAMPLES[sampleIdx++ % SAMPLES.length];
+    for (const [k, v] of Object.entries(s)) {
+      const el = form.elements[k];
+      if (el) el.value = v;
+    }
+  };
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(form).entries());
+    for (const k of ['miles_at_failure','claims','warranty_cost_usd']) data[k] = parseInt(data[k] || 0);
+    banner.className = 'banner';
+    try {
+      const res = await fetch('/api/ingest/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const out = await res.json();
+      banner.className = 'banner ok';
+      banner.textContent = '✔ Ticket forwarded to Aeon — stored as ' + out.record_id +
+        ' (vector memory: ' + (out.chromadb_stored ? 'yes' : 'no') +
+        ', failure graph: ' + (out.neo4j_stored ? 'yes' : 'no') + ')';
+      form.reset();
+      document.getElementById('ticketNo').textContent =
+        '#Q-' + new Date().getFullYear() + '-' + String(Math.floor(Math.random()*9000)+1000);
+    } catch (err) {
+      banner.className = 'banner err';
+      banner.textContent = '✘ Could not reach the Aeon ingestion API: ' + err.message;
+    }
+  };
+</script>
+</body>
+</html>

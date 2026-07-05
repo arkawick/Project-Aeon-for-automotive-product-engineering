@@ -4,7 +4,6 @@ Seeds ChromaDB + Neo4j with the historical failure / warranty RCA records.
 """
 import csv
 import io
-import uuid
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from typing import Any
 
@@ -86,21 +85,9 @@ async def seed_memory() -> dict[str, Any]:
 
 
 # Columns a warranty-claims export must carry. Extra columns are ignored;
-# optional ones get sensible defaults so real-world messy exports still load.
+# missing optional ones get defaults in services/ingest_service.py (shared
+# write path for CSV, webhook, and the live feed).
 REQUIRED_COLUMNS = {"component", "description", "root_cause"}
-OPTIONAL_DEFAULTS = {
-    "id": "",                      # auto-generated when blank
-    "subsystem": "thermal",
-    "failure_mode": "unclassified",
-    "symptoms": "",
-    "corrective_action": "",
-    "severity": "medium",
-    "platform": "unknown",
-    "claims": "0",
-    "warranty_cost_usd": "0",
-    "miles_at_failure": "0",
-    "detected_stage": "field",
-}
 
 
 @router.post("/import")
@@ -130,6 +117,8 @@ async def import_failures_csv(file: UploadFile = File(...)) -> dict[str, Any]:
                    f"Required: {', '.join(sorted(REQUIRED_COLUMNS))}",
         )
 
+    from services.ingest_service import store_claim  # shared write path (also feeds the ingest log)
+
     imported: list[str] = []
     errors: list[str] = []
     chroma_ok = 0
@@ -140,51 +129,11 @@ async def import_failures_csv(file: UploadFile = File(...)) -> dict[str, Any]:
         if not rec.get("component") or not rec.get("description"):
             errors.append(f"line {line_no}: missing component or description — skipped")
             continue
-        for key, default in OPTIONAL_DEFAULTS.items():
-            rec.setdefault(key, default)
-            if not rec[key]:
-                rec[key] = default
 
-        record_id = rec["id"] or f"wc_{uuid.uuid4().hex[:8]}"
-
-        def _int(field: str) -> int:
-            try:
-                return int(float(rec[field]))
-            except ValueError:
-                return 0
-
-        c_ok = await chroma.store_failure(
-            record_id=record_id,
-            description=rec["description"],
-            symptoms=rec["symptoms"],
-            root_cause=rec["root_cause"],
-            corrective_action=rec["corrective_action"],
-            extra_metadata={
-                "title": rec["description"][:80],
-                "severity": rec["severity"],
-                "status": "imported",
-                "component": rec["component"],
-                "subsystem": rec["subsystem"],
-                "failure_mode": rec["failure_mode"],
-                "platform": rec["platform"],
-                "claims": _int("claims"),
-                "warranty_cost_usd": _int("warranty_cost_usd"),
-                "miles_at_failure": _int("miles_at_failure"),
-                "detected_stage": rec["detected_stage"],
-                "created_at": "2026-01-01T00:00:00Z",
-            },
-        )
-        n_ok = await neo4j.store_failure(
-            record_id=record_id,
-            component_id=rec["component"],
-            subsystem=rec["subsystem"],
-            failure_mode=rec["failure_mode"],
-            corrective_action=rec["corrective_action"] or "none recorded",
-            severity=rec["severity"],
-        )
-        chroma_ok += bool(c_ok)
-        neo4j_ok += bool(n_ok)
-        imported.append(record_id)
+        result = await store_claim(rec, source="csv")
+        chroma_ok += result["chromadb_stored"]
+        neo4j_ok += result["neo4j_stored"]
+        imported.append(result["record_id"])
 
     return {
         "imported": len(imported),
@@ -202,9 +151,11 @@ async def top_failure_modes(limit: int = 10) -> list[dict[str, Any]]:
 
 
 @router.get("/search")
-async def search_memory(q: str, top_k: int = 3) -> list[dict[str, Any]]:
-    """Direct ChromaDB semantic search over failure memory."""
-    return await chroma.search_similar(q, top_k)
+async def search_memory(q: str, top_k: int = 3, component: str = "", subsystem: str = "") -> list[dict[str, Any]]:
+    """Two-stage search over failure memory (vector recall + field re-rank)."""
+    from services.rerank import recall
+    context = {k: v for k, v in {"component": component, "subsystem": subsystem}.items() if v}
+    return await recall(q, context=context or None, top_k=top_k)
 
 
 def _mock_graph() -> dict[str, Any]:

@@ -11,8 +11,40 @@ from typing import Any
 import json
 
 from agents.graph import run_graph, stream_graph
+from core.instances import chroma
 
 router = APIRouter(prefix="/design", tags=["design"])
+
+_SEVERITY_SCORE = {"critical": 85, "high": 75, "medium": 50, "low": 25}
+
+
+@router.get("/register")
+async def risk_register(limit: int = 200) -> list[dict[str, Any]]:
+    """The living design risk register: every analysis the agent has run,
+    read straight from failure memory (records with status=design_analysis)."""
+    stored = await chroma.list_records(limit=limit)
+    rows = []
+    for item in stored:
+        meta = item.get("metadata", {})
+        if meta.get("status") != "design_analysis":
+            continue
+        severity = str(meta.get("severity", "medium")).lower()
+        rows.append({
+            "id": item["id"],
+            "query": meta.get("title", ""),
+            "component": meta.get("component", ""),
+            "subsystem": meta.get("subsystem", ""),
+            "failure_mode": meta.get("failure_mode", ""),
+            "risk_level": meta.get("risk_level", severity.upper()),
+            # Older records predate risk_score persistence — derive from severity
+            "risk_score": meta.get("risk_score") or _SEVERITY_SCORE.get(severity, 50),
+            "confidence": meta.get("confidence", 0),
+            "summary": meta.get("root_cause", ""),
+            "recommendations": meta.get("corrective_action", ""),
+            "created_at": meta.get("created_at", ""),
+        })
+    rows.sort(key=lambda r: r["created_at"], reverse=True)
+    return rows
 
 
 class AnalyzeRequest(BaseModel):
