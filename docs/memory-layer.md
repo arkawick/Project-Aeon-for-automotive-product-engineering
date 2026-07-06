@@ -145,3 +145,11 @@ actions fixed failure modes on components downstream of the pump?* That's a
 multi-hop traversal — the graph's job. One store finds *what it's like*; the
 other explains *how it connects*. The production reference system used the same
 pairing (Azure AI Search + Cosmos Gremlin).
+
+The Assistant makes this concrete via **GraphRAG** (`services/graphrag.py`,
+see [pages/assistant.md](pages/assistant.md)): a question's vector matches are
+the *anchors*, then the graph is traversed from them to pull in known failure
+modes, cross-platform sibling records, proven mitigations, and downstream
+components. In testing, a question whose top-3 vector hits *missed* the
+canonical cavitation record still surfaced it through the graph expansion —
+the clearest demonstration of why both stores exist.

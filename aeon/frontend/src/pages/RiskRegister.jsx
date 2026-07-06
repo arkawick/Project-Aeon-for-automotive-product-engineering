@@ -1,7 +1,7 @@
 import { Fragment, useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { getRiskRegister } from '../lib/api.js'
-import { ClipboardList, Loader2, RefreshCw, ArrowDownWideNarrow, Clock } from 'lucide-react'
+import { getRiskRegister, createJiraTicket } from '../lib/api.js'
+import { ClipboardList, Loader2, RefreshCw, ArrowDownWideNarrow, Clock, Ticket } from 'lucide-react'
 
 const LEVEL_STYLE = {
   HIGH:     'bg-red-500/10 text-red-400 border-red-500/30',
@@ -19,6 +19,26 @@ export default function RiskRegister() {
   const [loading, setLoading] = useState(true)
   const [sort, setSort] = useState('date') // 'date' | 'risk'
   const [expanded, setExpanded] = useState(null)
+  const [jira, setJira] = useState({})   // record_id -> 'busy' | {key, url, mock}
+
+  async function fileTicket(r) {
+    if (jira[r.id]) return
+    setJira(prev => ({ ...prev, [r.id]: 'busy' }))
+    try {
+      const res = await createJiraTicket({
+        summary: `[${r.risk_level} ${r.risk_score}/100] ${r.query || r.id}`.slice(0, 250),
+        description:
+          `${r.summary || ''}\n\nRecommendations:\n${r.recommendations || 'n/a'}\n\n` +
+          `Component: ${r.component} (${r.subsystem}) · Failure mode: ${r.failure_mode}\n` +
+          `Filed from the Aeon Risk Register (${r.id}).`,
+        risk_level: r.risk_level || 'MEDIUM',
+        record_id: r.id,
+      })
+      setJira(prev => ({ ...prev, [r.id]: res }))
+    } catch {
+      setJira(prev => { const n = { ...prev }; delete n[r.id]; return n })
+    }
+  }
 
   function load() {
     setLoading(true)
@@ -127,7 +147,23 @@ export default function RiskRegister() {
                             <span className="text-slate-500">Recommendations: </span>{r.recommendations}
                           </p>
                         )}
-                        <p className="text-xs text-slate-600">confidence {r.confidence}%</p>
+                        <div className="flex items-center gap-3 pt-1">
+                          <p className="text-xs text-slate-600">confidence {r.confidence}%</p>
+                          {jira[r.id] && jira[r.id] !== 'busy' ? (
+                            <a href={jira[r.id].url} target="_blank" rel="noopener noreferrer"
+                              onClick={e => e.stopPropagation()}
+                              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-green-500/30 bg-green-500/10 text-green-400 text-xs font-mono">
+                              <Ticket size={11} /> {jira[r.id].key}{jira[r.id].mock ? ' (mock)' : ''} ↗
+                            </a>
+                          ) : (
+                            <button onClick={e => { e.stopPropagation(); fileTicket(r) }}
+                              disabled={jira[r.id] === 'busy'}
+                              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-aeon-border text-xs text-slate-400 hover:text-white hover:border-aeon-cyan/50 transition-colors disabled:opacity-40">
+                              {jira[r.id] === 'busy' ? <Loader2 size={11} className="animate-spin" /> : <Ticket size={11} />}
+                              Create JIRA ticket
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   )}

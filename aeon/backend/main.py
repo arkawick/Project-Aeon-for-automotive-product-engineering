@@ -5,7 +5,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
-from api import design, impact, cofailure, failures, memory, integrations, ingest
+from api import design, impact, cofailure, failures, memory, integrations, ingest, jira, chat
 
 
 @asynccontextmanager
@@ -50,3 +50,5 @@ app.include_router(failures.router, prefix="/api")
 app.include_router(memory.router, prefix="/api")
 app.include_router(integrations.router, prefix="/api")
 app.include_router(ingest.router, prefix="/api")
+app.include_router(jira.router, prefix="/api")
+app.include_router(chat.router, prefix="/api")

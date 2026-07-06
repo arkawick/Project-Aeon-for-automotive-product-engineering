@@ -20,9 +20,10 @@ store of past failures ("this matches warranty record wf_seed_004 from 8 months 
 
 | Page | What it does |
 |---|---|
-| **Design Analysis** | LangGraph agent: describe a design change → predicted failure modes with probability distribution, risk score, validation roadmap, cited warranty history |
+| **Design Analysis** | LangGraph agent: describe a design change → predicted failure modes with probability distribution, risk score, validation roadmap, cited warranty history — file the result as a JIRA ticket in one click |
+| **Assistant** | GraphRAG chatbot — vector recall anchors + Neo4j graph expansion (failure modes, mitigations, cross-platform recurrence, downstream reach); multi-turn, streamed, citing record ids |
 | **Risk Register** | Every analysis ever run, filed automatically — a living DFMEA-style register (auditable organizational memory) |
-| **Data Sources** | Batch seed, warranty CSV import, and a live ingestion API (`POST /api/ingest/claim`) external systems push to — with feed simulator and live ingest log |
+| **Data Sources** | Batch seed, warranty CSV import, JIRA issue import, and a live ingestion API (`POST /api/ingest/claim`) external systems push to — with feed simulator and live ingest log |
 | **PMS Console** | Standalone demo app posing as the external problem-management system — files quality tickets straight into the ingestion API |
 | **Change Impact** | Propagates a change through the component graph → impacted components, historical failure modes, warranty cost at stake, simulation evidence |
 | **Co-Failure Coupling** | Mines warranty data for components that fail together (same platform, same mileage band) |
@@ -47,24 +48,41 @@ memory-recall scenario (coolant pump impeller speed increase → cavitation hist
 The external-system demo console lives at http://localhost:8000/pms.
 
 Every integration degrades gracefully: no API key → mock AI output; ChromaDB/Neo4j
-down → no-op memory. The demo always runs.
+down → no-op memory; no JIRA credentials → mock tickets/issues. The demo always runs.
+
+## Integrations
+
+| Integration | Direction | Enable | Without config |
+|---|---|---|---|
+| **Claude API** | AI reasoning | `ANTHROPIC_API_KEY` in `backend/.env` | mock analyses / chat |
+| **JIRA** | Bidirectional — file risk findings as tickets, import quality issues as memory | `JIRA_BASE_URL` / `JIRA_EMAIL` / `JIRA_API_TOKEN` / `JIRA_PROJECT_KEY` | mock tickets/issues |
+| **Ingestion webhook** | Inbound — external systems push claims | always on (`POST /api/ingest/claim`) | — |
+
+JIRA is a real, verified bidirectional integration and Jira Cloud's Free plan
+(≤10 users) + REST API cost nothing — see
+[docs/api-reference.md](docs/api-reference.md#jira--apijirapy) for the 10-minute
+setup. Outbound uses `POST /rest/api/3/issue`; inbound uses
+`POST /rest/api/3/search/jql`. The sidebar shows a live/mock JIRA status dot.
 
 ## Documentation
 
 Full docs in [`docs/`](docs/README.md): [architecture](docs/architecture.md) ·
 [memory layer (ChromaDB + Neo4j)](docs/memory-layer.md) ·
 [two-stage retrieval](docs/retrieval.md) · [the agent](docs/agent.md) ·
+[GraphRAG assistant](docs/pages/assistant.md) ·
 [API reference](docs/api-reference.md) · per-page guides in [`docs/pages/`](docs/README.md#pages-one-doc-per-ui-page).
 
 ## Architecture
 
 ```
-External systems ──POST /api/ingest/claim──┐   (PMS Console / CSV import / feed simulator)
-                                           ▼
+External systems ──ingest──┐  (PMS Console / JIRA import / CSV / webhook / feed simulator)
+                           ▼
 React UI ── SSE ──> FastAPI ──> LangGraph agent (search_memory → Claude → tools → synthesize → memory_writer)
-                        │                             │
+                        │       └─ Assistant: GraphRAG (vector anchors + graph expansion)
+                        │       └─ JIRA: file risk findings as tickets (human-in-the-loop)
+                        │
                         ├──> ChromaDB  (failure/RCA vector memory — two-stage recall + write-back)
-                        ├──> Neo4j     (component–failure–fix graph)
+                        ├──> Neo4j     (component–failure–fix graph — GraphRAG expansion)
                         └──> data/thermal_domain.py (component graph, simulations, warranty seed)
 ```
 

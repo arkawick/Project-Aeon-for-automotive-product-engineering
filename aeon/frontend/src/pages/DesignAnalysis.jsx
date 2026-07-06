@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { streamDesignAnalysis, streamDesignResearch } from '../lib/api.js'
+import { streamDesignAnalysis, streamDesignResearch, createJiraTicket } from '../lib/api.js'
 import {
   Bot, Loader2, Send, Brain, ShieldAlert, AlertTriangle, CheckCircle,
-  Wrench, ListChecks, Sparkles, Percent, Info, Map, FlaskConical, Users,
+  Wrench, ListChecks, Sparkles, Percent, Info, Map, FlaskConical, Users, Ticket,
 } from 'lucide-react'
 
 const PRIORITY_STYLE = {
@@ -31,8 +31,30 @@ export default function DesignAnalysis() {
   const [events, setEvents]     = useState([])
   const [liveText, setLiveText] = useState('')
   const [result, setResult]     = useState(null)
+  const [jira, setJira]         = useState(null)   // null | 'busy' | {key, url, mock}
   const esRef  = useRef(null)
   const logRef = useRef(null)
+
+  async function fileJiraTicket() {
+    if (!result || jira === 'busy') return
+    setJira('busy')
+    try {
+      const modes = (result.predicted_failure_modes || []).map(m => m.mode).join(', ')
+      const recs = (result.design_recommendations || []).map((r, i) => `${i + 1}. ${r}`).join('\n')
+      setJira(await createJiraTicket({
+        summary: `[${result.risk_level} ${result.risk_score}/100] ${query.slice(0, 180)}`,
+        description:
+          `${result.executive_summary || result.summary}\n\n` +
+          `Predicted failure modes: ${modes || 'n/a'}\n\n` +
+          `Recommendations:\n${recs || 'n/a'}\n\n` +
+          `Similar records: ${(result.similar_failures || []).join(', ') || 'none'}\n` +
+          `Filed from Aeon Design Analysis.`,
+        risk_level: result.risk_level || 'MEDIUM',
+      }))
+    } catch {
+      setJira(null)
+    }
+  }
 
   const abort = useCallback(() => {
     if (esRef.current) { esRef.current.close(); esRef.current = null }
@@ -51,6 +73,7 @@ export default function DesignAnalysis() {
     setLiveText('')
     setResult(null)
 
+    setJira(null)
     const es = mode === 'research'
       ? streamDesignResearch(query.trim())
       : streamDesignAnalysis(query.trim())
@@ -356,16 +379,31 @@ export default function DesignAnalysis() {
             </div>
           )}
 
-          {/* Similar failures */}
-          {result.similar_failures?.length > 0 && (
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              <ListChecks size={12} />
-              <span>Related records:</span>
-              {result.similar_failures.map(id => (
-                <span key={id} className="font-mono text-cyan-300">{id}</span>
-              ))}
-            </div>
-          )}
+          {/* Similar failures + actions */}
+          <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
+            {result.similar_failures?.length > 0 && (
+              <>
+                <ListChecks size={12} />
+                <span>Related records:</span>
+                {result.similar_failures.map(id => (
+                  <span key={id} className="font-mono text-cyan-300">{id}</span>
+                ))}
+              </>
+            )}
+            <span className="ml-auto" />
+            {jira && jira !== 'busy' ? (
+              <a href={jira.url} target="_blank" rel="noopener noreferrer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-green-500/30 bg-green-500/10 text-green-400 font-mono">
+                <Ticket size={12} /> {jira.key}{jira.mock ? ' (mock)' : ''} ↗
+              </a>
+            ) : (
+              <button onClick={fileJiraTicket} disabled={jira === 'busy'}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-aeon-border text-slate-400 hover:text-white hover:border-aeon-cyan/50 transition-colors disabled:opacity-40">
+                {jira === 'busy' ? <Loader2 size={12} className="animate-spin" /> : <Ticket size={12} />}
+                Create JIRA ticket
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

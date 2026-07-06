@@ -1,9 +1,9 @@
 import { NavLink } from 'react-router-dom'
 import { useEffect, useState } from 'react'
-import { getFeedStatus } from '../lib/api.js'
+import { getFeedStatus, getJiraStatus } from '../lib/api.js'
 import {
   LayoutDashboard, Bot, Zap, Link2, AlertTriangle, Network, ClipboardList, PlugZap,
-  ExternalLink, Circle, Ticket,
+  ExternalLink, Circle, Ticket, MessageSquare, SquareKanban,
 } from 'lucide-react'
 
 const PMS_URL = 'http://localhost:8000/pms'
@@ -20,12 +20,14 @@ const sections = [
     items: [
       { to: '/sources', label: 'Data Sources', icon: PlugZap },
       { external: true, href: PMS_URL, label: 'PMS Console', icon: Ticket },
+      { jira: true, label: 'JIRA', icon: SquareKanban },
     ],
   },
   {
     label: 'Engineering',
     items: [
-      { to: '/design',   label: 'Design Analysis',  icon: Bot },
+      { to: '/design',    label: 'Design Analysis',  icon: Bot },
+      { to: '/assistant', label: 'Assistant',        icon: MessageSquare },
       { to: '/register', label: 'Risk Register',    icon: ClipboardList },
       { to: '/failures', label: 'Failure Records',  icon: AlertTriangle },
     ],
@@ -82,6 +84,40 @@ function ExternalItem({ href, label, icon: Icon, online }) {
   )
 }
 
+function JiraItem({ label, icon: Icon, status }) {
+  // status: null (checking) | {status: 'live'|'mock', base_url, project_key}
+  const live = status?.status === 'live'
+  const dotClass =
+    status === null ? 'text-slate-600 fill-slate-600'
+    : live ? 'text-green-400 fill-green-400'
+    : 'text-amber-400 fill-amber-400'   // mock = endpoint up, not connected to real JIRA
+  const tip = status === null ? 'Checking JIRA…'
+    : live ? `JIRA connected — ${status.project_key} (opens board)`
+    : 'JIRA in mock mode (no credentials configured)'
+
+  const body = (
+    <>
+      <Icon size={18} />
+      <span>{label}</span>
+      <span className="ml-auto text-xs text-slate-600 font-normal">
+        {status === null ? '' : live ? 'live' : 'mock'}
+      </span>
+      {live && <ExternalLink size={11} className="text-slate-600" />}
+      <Circle size={6} className={dotClass} />
+    </>
+  )
+  const cls = 'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-400 transition-colors'
+
+  return live ? (
+    <a href={status.base_url} target="_blank" rel="noopener noreferrer" title={tip}
+      className={`${cls} hover:text-white hover:bg-white/5`}>
+      {body}
+    </a>
+  ) : (
+    <div title={tip} className={`${cls} cursor-default`}>{body}</div>
+  )
+}
+
 function SectionLabel({ children }) {
   return (
     <p className="px-3 pt-4 pb-1 text-xs font-semibold uppercase tracking-wider text-slate-600">
@@ -92,12 +128,16 @@ function SectionLabel({ children }) {
 
 export default function Sidebar() {
   const [pmsOnline, setPmsOnline] = useState(null)
+  const [jiraStatus, setJiraStatus] = useState(null)
 
   useEffect(() => {
     // PMS console is served by the backend, so backend reachability = console up
     getFeedStatus()
       .then(() => setPmsOnline(true))
       .catch(() => setPmsOnline(false))
+    getJiraStatus()
+      .then(setJiraStatus)
+      .catch(() => setJiraStatus({ status: 'mock' }))
   }, [])
 
   return (
@@ -122,19 +162,17 @@ export default function Sidebar() {
             <SectionLabel>{section.label}</SectionLabel>
             <div className="space-y-0.5">
               {section.items.map(item =>
-                item.external
-                  ? <ExternalItem key={item.href} {...item} online={pmsOnline} />
-                  : <NavItem key={item.to} {...item} />
+                item.jira
+                  ? <JiraItem key="jira" {...item} status={jiraStatus} />
+                  : item.external
+                    ? <ExternalItem key={item.href} {...item} online={pmsOnline} />
+                    : <NavItem key={item.to} {...item} />
               )}
             </div>
           </div>
         ))}
       </nav>
 
-      {/* Footer */}
-      <div className="px-6 py-4 border-t border-aeon-border">
-        <p className="text-slate-500 text-xs">Predictive intelligence at the design stage</p>
-      </div>
     </aside>
   )
 }

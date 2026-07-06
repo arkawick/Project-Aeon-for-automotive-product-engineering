@@ -3,11 +3,11 @@
 **File:** `aeon/frontend/src/pages/DataSources.jsx`
 **Backend:** `api/ingest.py` + `services/ingest_service.py`
 
-The ingestion page: shows the three ways data enters failure memory and proves
+The ingestion page: shows the ways data enters failure memory and proves
 the ingestion API is **live** — records stream in while you watch, and the
 memory count climbs.
 
-## The three sources (one shared write path)
+## The four sources (one shared write path)
 
 All three converge on `store_claim()` in `services/ingest_service.py` —
 normalize → upsert into ChromaDB + Neo4j → append to the ingest log. One
@@ -17,6 +17,7 @@ code path, three doors:
 |---|---|---|
 | **Batch seed** | button → `POST /api/memory/seed` | initial historical backfill |
 | **CSV import** | file upload → `POST /api/memory/import` | periodic claims-export drop |
+| **JIRA import** | button → `POST /api/jira/import` | quality issues pulled from the JIRA project (canned mock issues without credentials) |
 | **Live ingestion API** | `POST /api/ingest/claim` (webhook) | the problem-management / warranty system pushing claims continuously |
 
 ## The live feed simulator — labeled honesty

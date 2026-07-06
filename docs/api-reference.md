@@ -74,6 +74,30 @@ All ingestion paths (webhook, CSV import, feed) share `store_claim()` in
 the PMS Console — the standalone demo app that plays the external ticket
 system and POSTs to `/ingest/claim`.
 
+## Chat assistant — `api/chat.py`
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/chat/stream?message=&session_id=` | SSE — one chat turn: `sources` event (recall matches) → `text_delta`* → `done` → `[DONE]`. History kept server-side per `session_id` (in-memory, 20-turn cap). Mock mode composes the answer from real recall results. |
+| POST | `/chat/reset?session_id=` | Clear a session's history |
+
+## JIRA — `api/jira.py`
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/jira/status` | `{status: live\|mock, base_url, project_key}` — live requires `JIRA_BASE_URL`/`JIRA_EMAIL`/`JIRA_API_TOKEN` |
+| POST | `/jira/ticket` | Outbound (human-in-the-loop — called only from UI buttons): body `{summary, description, risk_level, record_id?, labels?}` → creates an issue (priority mapped from risk level). Returns `{key, url, mock}`. Mock without credentials; degrades to mock on live failure. |
+| POST | `/jira/import` | Inbound: body `{max_results}` → fetches project issues (canned mock issues without credentials), maps them to claims, ingests via the shared `store_claim()` path (source `jira` in the ingest log) |
+
+**Connecting real Jira (free):** Jira Cloud's Free plan (up to 10 users) and its
+REST API cost nothing. Create a free site at atlassian.com, a project, and an
+API token (id.atlassian.com → Security → API tokens), then set `JIRA_BASE_URL`
+(`https://you.atlassian.net`), `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_PROJECT_KEY`
+in `aeon/backend/.env` and `docker compose up -d backend`. Outbound uses
+`POST /rest/api/3/issue`; inbound uses `POST /rest/api/3/search/jql` (the current
+endpoint — the deprecated `GET /rest/api/3/search` is tried as a fallback for
+older instances). Both degrade to mock on any failure, so the demo never breaks.
+
 ## Integrations — `api/integrations.py`
 
 | Method | Path | Description |

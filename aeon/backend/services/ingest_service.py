@@ -20,12 +20,17 @@ from typing import Any
 
 from core.instances import chroma, neo4j
 
+# Defaults for EVERY field store_claim() reads — so a source that legitimately
+# omits one (e.g. a JIRA issue with no extracted root cause) can't KeyError.
 CLAIM_DEFAULTS = {
     "id": "",                      # auto-generated when blank
-    "subsystem": "thermal",
-    "failure_mode": "unclassified",
+    "component": "unclassified",
+    "description": "",
+    "root_cause": "",
     "symptoms": "",
     "corrective_action": "",
+    "subsystem": "thermal",
+    "failure_mode": "unclassified",
     "severity": "medium",
     "platform": "unknown",
     "claims": 0,

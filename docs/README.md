@@ -15,6 +15,7 @@ for automotive subsystems (thermal management, with a powertrain cameo).
 | [memory-layer.md](memory-layer.md) | ChromaDB (vector memory) + Neo4j (failure graph) — schemas, queries, seeding, CSV import, failure modes |
 | [retrieval.md](retrieval.md) | Two-stage retrieval: vector recall → weighted field re-rank, thresholds, evidence filter |
 | [agent.md](agent.md) | The LangGraph design-risk agent — graph shape, state, tools, prompts, mock mode |
+| [pages/assistant.md](pages/assistant.md) | The Assistant chatbot's GraphRAG pipeline (vector anchors → graph expansion) |
 | [api-reference.md](api-reference.md) | Every endpoint, including the SSE event contracts |
 
 ### Pages (one doc per UI page)
@@ -23,6 +24,7 @@ for automotive subsystems (thermal management, with a powertrain cameo).
 |---|---|---|
 | Dashboard | `/` | [pages/dashboard.md](pages/dashboard.md) |
 | Design Analysis | `/design` | [pages/design-analysis.md](pages/design-analysis.md) |
+| Assistant (chatbot) | `/assistant` | [pages/assistant.md](pages/assistant.md) |
 | Risk Register | `/register` | [pages/risk-register.md](pages/risk-register.md) |
 | Change Impact | `/impact` | [pages/change-impact.md](pages/change-impact.md) |
 | Co-Failure | `/cofailure` | [pages/co-failure.md](pages/co-failure.md) |

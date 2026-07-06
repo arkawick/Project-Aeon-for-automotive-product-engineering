@@ -7,19 +7,21 @@
 │ React frontend (:3000)       │   │ EXTERNAL CLIENTS                     │
 │ Overview: Dashboard          │   │  PMS Console (:8000/pms — demo       │
 │ Ingestion: DataSources       │   │   stand-in for the ticket system)    │
-│ Engineering: DesignAnalysis, │   │  curl / any warranty system webhook  │
-│   RiskRegister, Failures     │   └───────────────┬──────────────────────┘
+│ Engineering: DesignAnalysis, │   │  JIRA (in/out) · curl · any          │
+│   Assistant, RiskRegister,   │   │   warranty system webhook            │
+│   Failures                   │   └───────────────┬──────────────────────┘
 │ AI: Impact, CoFailure, Graph │                   │ POST /api/ingest/claim
 └──────────────┬───────────────┘                   │
                │ REST + Server-Sent Events         │
 ┌──────────────▼───────────────────────────────────▼──────────────────────┐
 │  FastAPI backend (:8000)  — aeon/backend/                               │
 │                                                                          │
-│  api/          routers: design, impact, cofailure, failures,            │
-│                memory, integrations, ingest                              │
+│  api/          9 routers: design, impact, cofailure, failures,          │
+│                memory, integrations, ingest, jira, chat                  │
 │  agents/       LangGraph design-risk agent (graph.py)                   │
 │  services/     design_impact, cofailure, rerank (two-stage retrieval),  │
-│                ingest_service (shared store_claim + feed simulator)     │
+│                graphrag (chat graph expansion), ingest_service (shared   │
+│                store_claim + feed simulator), jira_service              │
 │  memory/       chroma_store.py, neo4j_store.py (graceful no-op)         │
 │  data/         thermal_domain.py — components, edges, sims,             │
 │                failure/warranty records (the seed)                      │
@@ -40,20 +42,26 @@ Vite dev server) — code edits apply without rebuilds.
 
 ## Data flow — the core loop
 
-1. **Ingest.** Four doors, one shared write path (`store_claim()` in
+1. **Ingest.** Five doors, one shared write path (`store_claim()` in
    `services/ingest_service.py`, except the seed which predates it):
    `POST /api/memory/seed` (16 historical records from `thermal_domain.py`),
    `POST /api/memory/import` (warranty-claims CSV upload),
+   `POST /api/jira/import` (JIRA quality issues),
    `POST /api/ingest/claim` (the live webhook external systems call — demoed
    by the PMS Console at `:8000/pms` and the built-in feed simulator), and the
    agent's own write-back. Everything lands in both stores and the ingest log.
-2. **Analyze.** An engineer describes a design change. The agent (or the impact
-   analyzer) recalls similar past failures via two-stage retrieval
-   ([retrieval.md](retrieval.md)), gathers graph/simulation/warranty evidence,
-   and produces a risk assessment.
-3. **Write back.** Every analysis result is stored back into both stores
+2. **Analyze / ask.** An engineer either describes a design change (the agent
+   or impact analyzer recalls similar failures via two-stage retrieval, gathers
+   graph/simulation/warranty evidence, and produces a risk assessment) or asks
+   the **Assistant** a free-form question (GraphRAG: vector recall anchors +
+   graph expansion via `services/graphrag.py`). See [retrieval.md](retrieval.md),
+   [agent.md](agent.md), [pages/assistant.md](pages/assistant.md).
+3. **Write back.** Every *analysis* result is stored back into both stores
    (`store_analysis_to_memory` in `agents/graph.py`) — so the next analysis can
    recall it, and the Risk Register lists it. This closes the learning loop.
+   (Chat answers are not written back — questions aren't analyses.)
+4. **Act.** File a risk finding as a JIRA ticket (`POST /api/jira/ticket`,
+   human-in-the-loop button on Design Analysis / Risk Register).
 
 ## The four architecture rules
 
@@ -90,7 +98,7 @@ aeon/
 ├── sample_data/
 │   └── warranty_claims.csv     # 6 demo claims for the CSV import
 ├── backend/
-│   ├── main.py                 # FastAPI app, mounts 7 routers under /api + GET /pms
+│   ├── main.py                 # FastAPI app, mounts 9 routers under /api + GET /pms
 │   ├── pms_console.html        # standalone "external ticket system" demo app
 │   ├── core/instances.py       # chroma + neo4j singletons
 │   ├── data/thermal_domain.py  # THE domain: 19 components, 22 edges,
@@ -100,12 +108,14 @@ aeon/
 │   │   └── neo4j_store.py      # graph store wrapper (no-op safe)
 │   ├── agents/graph.py         # LangGraph agent + prompts + mocks + write-back
 │   ├── services/
-│   │   ├── rerank.py           # two-stage retrieval
+│   │   ├── rerank.py           # two-stage retrieval (vector + field re-rank)
+│   │   ├── graphrag.py         # chat graph expansion (anchors → modes/siblings/downstream)
 │   │   ├── ingest_service.py   # shared store_claim() + feed simulator + ingest log
+│   │   ├── jira_service.py     # JIRA in/out (mock-fallback)
 │   │   ├── design_impact_service.py
 │   │   └── cofailure_service.py
-│   └── api/                    # design, impact, cofailure, failures,
-│                               # memory, integrations, ingest
+│   └── api/                    # design, impact, cofailure, failures, memory,
+│                               # integrations, ingest, jira, chat
 └── frontend/
     └── src/
         ├── App.jsx             # routes
@@ -125,6 +135,7 @@ What each demo element stands in for in a real OEM deployment:
 | COMPONENTS + COMPONENT_EDGES | PLM BOM / MBSE system model |
 | `POST /api/memory/import` (CSV) | Nightly ETL from the claims extract |
 | `POST /api/ingest/claim` + PMS Console | The ticket system's webhook pushing claims continuously (KPM-style) |
+| `POST /api/jira/import` / `/jira/ticket` | JIRA issue tracker — pull quality issues in, push risk findings out as tickets |
 | ChromaDB local embeddings | Same, or a managed vector service |
 | Neo4j | Same (graph DBs are standard for this: the reference production system used Cosmos Gremlin) |
 

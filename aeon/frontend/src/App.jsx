@@ -4,6 +4,7 @@ import Dashboard from './pages/Dashboard.jsx'
 import DesignAnalysis from './pages/DesignAnalysis.jsx'
 import RiskRegister from './pages/RiskRegister.jsx'
 import DataSources from './pages/DataSources.jsx'
+import Assistant from './pages/Assistant.jsx'
 import ImpactAnalysis from './pages/ImpactAnalysis.jsx'
 import CoFailure from './pages/CoFailure.jsx'
 import Failures from './pages/Failures.jsx'
@@ -39,6 +40,7 @@ export default function App() {
         <Route path="/design" element={<Layout><DesignAnalysis /></Layout>} />
         <Route path="/register" element={<Layout><RiskRegister /></Layout>} />
         <Route path="/sources" element={<Layout><DataSources /></Layout>} />
+        <Route path="/assistant" element={<Layout><Assistant /></Layout>} />
         <Route path="/impact" element={<FullLayout><ImpactAnalysis /></FullLayout>} />
         <Route path="/cofailure" element={<Layout><CoFailure /></Layout>} />
         <Route path="/failures" element={<Layout><Failures /></Layout>} />

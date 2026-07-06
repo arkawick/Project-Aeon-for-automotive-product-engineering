@@ -70,6 +70,34 @@ export async function importFailuresCsv(file) {
   return data
 }
 
+// Chat assistant
+export function streamChat(message, sessionId) {
+  return new EventSource(
+    `/api/chat/stream?message=${encodeURIComponent(message)}&session_id=${encodeURIComponent(sessionId)}`
+  )
+}
+
+export async function resetChat(sessionId) {
+  const { data } = await api.post(`/chat/reset?session_id=${encodeURIComponent(sessionId)}`)
+  return data
+}
+
+// JIRA
+export async function getJiraStatus() {
+  const { data } = await api.get('/jira/status')
+  return data
+}
+
+export async function createJiraTicket(payload) {
+  const { data } = await api.post('/jira/ticket', payload)
+  return data
+}
+
+export async function importFromJira(max_results = 10) {
+  const { data } = await api.post('/jira/import', { max_results })
+  return data
+}
+
 // Live ingestion
 export async function startFeed() {
   const { data } = await api.post('/ingest/feed/start')

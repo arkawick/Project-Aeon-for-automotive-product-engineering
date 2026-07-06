@@ -1,11 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import {
   getMemoryStatus, seedMemory, importFailuresCsv,
-  startFeed, stopFeed, getFeedStatus, getIngestLog,
+  startFeed, stopFeed, getFeedStatus, getIngestLog, importFromJira,
 } from '../lib/api.js'
 import {
   PlugZap, Database, Upload, Sprout, Loader2, Play, Square,
-  Radio, Terminal, Copy, Check, FileText, Webhook,
+  Radio, Terminal, Copy, Check, FileText, Webhook, Ticket,
 } from 'lucide-react'
 
 const CURL_EXAMPLE = `curl -X POST http://localhost:8000/api/ingest/claim \\
@@ -28,6 +28,7 @@ const SOURCE_STYLE = {
   webhook:   { label: 'API webhook', cls: 'bg-green-500/10 text-green-400' },
   csv:       { label: 'CSV import',  cls: 'bg-amber-500/10 text-amber-400' },
   live_feed: { label: 'Live feed',   cls: 'bg-cyan-400/10 text-cyan-300' },
+  jira:      { label: 'JIRA',        cls: 'bg-blue-500/10 text-blue-400' },
 }
 
 export default function DataSources() {
@@ -38,6 +39,8 @@ export default function DataSources() {
   const [seedResult, setSeedResult] = useState(null)
   const [importing, setImporting] = useState(false)
   const [importResult, setImportResult] = useState(null)
+  const [jiraBusy, setJiraBusy] = useState(false)
+  const [jiraResult, setJiraResult] = useState(null)
   const [copied, setCopied] = useState(false)
   const [apiOnline, setApiOnline] = useState(null)   // null = checking, true/false = known
   const fileRef = useRef(null)
@@ -76,6 +79,13 @@ export default function DataSources() {
     finally { setImporting(false) }
   }
 
+  async function jiraImport() {
+    setJiraBusy(true); setJiraResult(null)
+    try { setJiraResult(await importFromJira(10)); refresh() }
+    catch { setJiraResult({ error: true }) }
+    finally { setJiraBusy(false) }
+  }
+
   async function toggleFeed() {
     try {
       setFeedStat(feedStat.running ? await stopFeed() : await startFeed())
@@ -112,8 +122,8 @@ export default function DataSources() {
           </span>
         </div>
         <p className="text-slate-500 text-sm mt-1">
-          Three ways data enters failure memory: batch seed, file import, and the live
-          ingestion API that external systems (warranty / problem-management) push to.
+          Four ways data enters failure memory: batch seed, file import, JIRA issue import,
+          and the live ingestion API that external systems (warranty / problem-management) push to.
         </p>
       </div>
 
@@ -124,7 +134,7 @@ export default function DataSources() {
         <span className="ml-auto text-xl font-bold font-mono text-white">{recordCount}</span>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {/* Source 1: seed */}
         <div className="bg-aeon-surface border border-aeon-border rounded-xl p-4 flex flex-col">
           <div className="flex items-center gap-2 mb-1.5">
@@ -165,7 +175,29 @@ export default function DataSources() {
           {importResult?.error && <p className="text-xs text-red-400 mt-1.5">{importResult.error}</p>}
         </div>
 
-        {/* Source 3: live feed */}
+        {/* Source 3: JIRA import */}
+        <div className="bg-aeon-surface border border-aeon-border rounded-xl p-4 flex flex-col">
+          <div className="flex items-center gap-2 mb-1.5">
+            <Ticket size={14} className="text-blue-400" />
+            <span className="text-sm font-semibold text-white">JIRA import</span>
+          </div>
+          <p className="text-xs text-slate-500 leading-relaxed flex-1">
+            Pull quality issues from the JIRA project into failure memory.
+            Mock issues without credentials.
+          </p>
+          <button onClick={jiraImport} disabled={jiraBusy}
+            className="mt-3 flex items-center justify-center gap-2 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 text-blue-400 rounded-lg px-3 py-2 text-xs font-medium transition-colors disabled:opacity-40">
+            {jiraBusy ? <Loader2 size={12} className="animate-spin" /> : <Ticket size={12} />} Import from JIRA
+          </button>
+          {jiraResult && !jiraResult.error && (
+            <p className="text-xs text-blue-400 mt-1.5">
+              Imported {jiraResult.imported} issue(s){jiraResult.mock ? ' (mock)' : ''}
+            </p>
+          )}
+          {jiraResult?.error && <p className="text-xs text-red-400 mt-1.5">Import failed</p>}
+        </div>
+
+        {/* Source 4: live feed */}
         <div className={`border rounded-xl p-4 flex flex-col transition-colors ${feedStat.running ? 'bg-cyan-400/5 border-cyan-400/40' : 'bg-aeon-surface border-aeon-border'}`}>
           <div className="flex items-center gap-2 mb-1.5">
             <Radio size={14} className={feedStat.running ? 'text-cyan-300 animate-pulse' : 'text-cyan-300'} />
