@@ -9,10 +9,11 @@ links there instead of duplicating buttons.
 
 ## Sections
 
-1. **System status pills** — one per dependency (ChromaDB, Neo4j, Claude API),
-   each showing `live` or `mock`. Backed by `GET /api/integrations/status` and
-   `GET /api/memory/status`. This is the honest-mode indicator: the demo works
-   either way, and judges can see exactly what's real.
+1. **System status pills** — one per dependency (ChromaDB, Neo4j, and the LLM
+   provider — Claude or Azure OpenAI), each showing `live` or `mock`. Backed by
+   `GET /api/integrations/status` (which also reports the active LLM `provider`
+   and `model`) and `GET /api/memory/status`. This is the honest-mode indicator:
+   the demo works either way, and judges can see exactly what's real.
 2. **Failure memory summary** — the live record count with a
    "Manage data sources →" link. **Polls every 3 seconds**, so if the live
    feed is running on another page, the count visibly climbs here too.

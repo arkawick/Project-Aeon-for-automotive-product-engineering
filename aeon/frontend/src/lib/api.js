@@ -93,7 +93,7 @@ export async function createJiraTicket(payload) {
   return data
 }
 
-export async function importFromJira(max_results = 10) {
+export async function importFromJira(max_results = 60) {
   const { data } = await api.post('/jira/import', { max_results })
   return data
 }

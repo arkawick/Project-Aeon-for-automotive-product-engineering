@@ -20,18 +20,14 @@ SSE contract (same as Aeon): async generator yielding
 from __future__ import annotations
 
 import json as _json
-import os
 from typing import Any, AsyncIterator
 
-import anthropic
-
+from core import llm
 from services.rerank import recall
 from data.thermal_domain import (
     COMPONENTS, NODE_COLORS, RISK_COLOR,
     get_component, downstream_of, records_for_component, simulations_for_component,
 )
-
-MODEL_ID = os.getenv("CLAUDE_MODEL_ID", "claude-opus-4-8")
 
 
 def _node(node_id: str, label: str, ntype: str, **extra) -> dict:
@@ -54,10 +50,9 @@ async def _ai_risk_assessment(change: str, evidence: dict) -> dict[str, Any]:
         "recommendation": "Review linked failure records and re-run affected simulations before design freeze.",
         "mock": True,
     }
-    if not os.getenv("ANTHROPIC_API_KEY", "").strip():
+    if not llm.available():
         return fallback
     try:
-        client = anthropic.AsyncAnthropic()
         prompt = (
             "You are a design-reliability engineer. Assess the risk of this design change "
             "using the evidence. Respond with ONLY JSON: "
@@ -65,12 +60,7 @@ async def _ai_risk_assessment(change: str, evidence: dict) -> dict[str, Any]:
             '"recommendation": "one concrete next step"}\n\n'
             f"Design change: {change}\n\nEvidence:\n{_json.dumps(evidence, indent=2)[:6000]}"
         )
-        async with client.messages.stream(
-            model=MODEL_ID, max_tokens=1024,
-            messages=[{"role": "user", "content": prompt}],
-        ) as stream:
-            msg = await stream.get_final_message()
-        text = next((b.text for b in msg.content if hasattr(b, "text")), "")
+        text = await llm.complete([{"role": "user", "content": prompt}], max_tokens=1024)
         start, end = text.find("{"), text.rfind("}")
         if start >= 0 and end > start:
             parsed = _json.loads(text[start:end + 1])

@@ -39,7 +39,7 @@ pixel.
 
 ## Reading the graph in a demo
 
-Two stories are visible at a glance:
+Three stories are visible at a glance:
 
 1. **Hub failure modes** — `pump_cavitation_erosion` has *two* FailureRecord
    neighbors (wf_seed_004, wf_seed_007): the same mode recurring across
@@ -47,6 +47,12 @@ Two stories are visible at a glance:
 2. **Shared corrective actions** — a CorrectiveAction node with multiple
    MITIGATED_BY in-edges is a proven fix pattern (`use_count` increments in
    the store each time).
+3. **Multi-subsystem breadth** — the seed is thermal/powertrain, but after
+   importing the JIRA quality issues and PMS/webhook claims the graph spans
+   **12 subsystems** (braking, battery, electrical, transmission, suspension,
+   steering, hvac, emissions, adas, infotainment, …), each a purple Subsystem
+   hub with its own components and failure modes. Proves the schema generalizes
+   with data alone, not code.
 
 ## Demo script
 

@@ -7,17 +7,20 @@ The ingestion page: shows the ways data enters failure memory and proves
 the ingestion API is **live** — records stream in while you watch, and the
 memory count climbs.
 
-## The four sources (one shared write path)
+## The sources (one shared write path)
 
-All three converge on `store_claim()` in `services/ingest_service.py` —
-normalize → upsert into ChromaDB + Neo4j → append to the ingest log. One
-code path, three doors:
+The memory-write doors all converge on `store_claim()` in
+`services/ingest_service.py` — normalize → upsert into ChromaDB + Neo4j →
+append to the ingest log. (**JIRA seed** is the exception: it writes *to Jira*,
+not to memory — a one-time setup so the subsequent JIRA import returns rich
+records.) One code path, many doors:
 
 | Source | Trigger | Production counterpart |
 |---|---|---|
 | **Batch seed** | button → `POST /api/memory/seed` | initial historical backfill |
 | **CSV import** | file upload → `POST /api/memory/import` | periodic claims-export drop |
-| **JIRA import** | button → `POST /api/jira/import` | quality issues pulled from the JIRA project (canned mock issues without credentials) |
+| **JIRA seed** | `POST /api/jira/seed` | pushes the curated quality issues into the real JIRA project (labels + description encode component/failure/root-cause), so a live import round-trips graph-enriching data instead of `unclassified` records; idempotent by summary |
+| **JIRA import** | button → `POST /api/jira/import` | quality issues pulled from the JIRA project — JQL filters to the `aeon-quality` label so only seeded issues import (canned mock issues without credentials, or if nothing is seeded yet) |
 | **Live ingestion API** | `POST /api/ingest/claim` (webhook) | the problem-management / warranty system pushing claims continuously |
 
 ## The live feed simulator — labeled honesty
@@ -49,9 +52,11 @@ file (`aeon/backend/pms_console.html`) served by a FastAPI route in `main.py`
 site.
 
 A quality engineer "files a ticket" there (component, description, root cause,
-severity, platform, costs — with a *Fill sample ticket* button cycling three
-prepared tickets), and on submit the console POSTs to `/api/ingest/claim` and
-shows the returned record id. Switch back to Aeon → the ticket is in the
+severity, platform, costs — with a *Fill sample ticket* button cycling through
+a large prepared set spanning many subsystems: thermal, powertrain, braking,
+battery, electrical, transmission, suspension, steering, hvac, emissions, adas),
+and on submit the console POSTs to `/api/ingest/claim` and shows the returned
+record id. Switch back to Aeon → the ticket is in the
 ingest log, memory count up, immediately searchable. Demo line: "this is the
 KPM-style ticket system on the left, Aeon on the right — the integration is
 the same webhook a production system would use."

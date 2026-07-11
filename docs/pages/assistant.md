@@ -23,7 +23,7 @@ traversal expands them.
    signal) → proven mitigations → downstream components (1 hop over the
    component graph). Shown as purple graph chips in the UI.
 3. **Generate:** both layers are injected under the question — the system
-   prompt tells Claude to use the memory layer for "what happened" and the
+   prompt tells the model to use the memory layer for "what happened" and the
    graph layer for structural questions (recurrence, propagation, what else
    fails on this part) — and the answer streams token by token.
 4. The turn is appended to the server-side session history (`session_id` →

@@ -14,10 +14,10 @@ START → search_memory → call_claude ⇄ execute_tools   (tool loop, max 8/15
 
 | Node | What it does |
 |---|---|
-| `search_memory` | Pre-flight: two-stage recall from ChromaDB (+ Neo4j failure modes for components mentioned in the query). Formats matches with relative timestamps ("8 months ago") and similarity %, injects them into the system prompt so Claude can cite them naturally. Mines the component from the query text when the request didn't specify one. |
-| `call_claude` | Streams a Claude call (`CLAUDE_MODEL_ID`, default `claude-opus-4-8`) with the tool schemas. Emits `text_delta` events per token for the live trace panel. |
-| `execute_tools` | Runs every `tool_use` block from the last response, feeds `tool_result`s back. Loops to `call_claude` while `stop_reason == "tool_use"` (cap: 8 iterations quick / 15 research). |
-| `synthesize` | Extracts the JSON result from Claude's final text (fence-tolerant regex). If parsing fails, builds a best-effort result from the memory matches alone. Merges `memory_matches`, dedupes `actions_taken`, enforces `risk_level` from score. |
+| `search_memory` | Pre-flight: two-stage recall from ChromaDB (+ Neo4j failure modes for components mentioned in the query). Formats matches with relative timestamps ("8 months ago") and similarity %, injects them into the system prompt so the model can cite them naturally. Mines the component from the query text when the request didn't specify one. |
+| `call_claude` | Runs one LLM turn via the provider-agnostic layer (`llm.run_turn` in `core/llm.py` — Claude or Azure OpenAI, per `LLM_PROVIDER`) with the tool schemas. Emits `text_delta` events (from the turn's text chunks) for the live trace panel and appends the normalized assistant message to history. |
+| `execute_tools` | Runs every tool call from the last `LLMTurn`, feeds `tool_result`s back (neutral format, translated per provider). Loops to `call_claude` while `stop_reason == "tool_use"` (cap: 8 iterations quick / 15 research). |
+| `synthesize` | Extracts the JSON result from the model's final text (fence-tolerant regex). If parsing fails, builds a best-effort result from the memory matches alone. Merges `memory_matches`, dedupes `actions_taken`, enforces `risk_level` from score. |
 | `memory_writer` | Persists the analysis via `store_analysis_to_memory()` — see Write-back below. |
 
 State is a `TypedDict` (`AgentState`) with `Annotated[list, operator.add]`
@@ -72,9 +72,10 @@ both containing:
   confidence capped at 70; methodology from old records is timeless but
   specific values may be stale.
 
-## Mock mode (no `ANTHROPIC_API_KEY`)
+## Mock mode (no LLM provider configured)
 
-`run_graph` / `stream_graph` short-circuit to `_MOCK_RESULT` /
+When `llm.available()` is false (neither an Anthropic nor an Azure OpenAI key is
+set), `run_graph` / `stream_graph` short-circuit to `_MOCK_RESULT` /
 `_MOCK_RESEARCH_RESULT` — fully populated results built around the
 coolant-pump cavitation scenario, including the probability distribution,
 caveat, and (research) the validation roadmap. The stream variant simulates
@@ -91,6 +92,15 @@ both stores with `status=design_analysis`, `detected_stage=design`, plus
 the `memory_writer` node (real runs) *and* by both mock paths. Returns the new
 record id (`aeon_<hex8>`), or `None` when there's nothing to store or the
 stores are down.
+
+**Grounding note (self-reference).** Because analyses are written back, running
+the same query many times fills memory with `aeon_*` records that are near-
+duplicates of the query and can out-rank the original warranty records — the
+agent then cites its own past predictions instead of `wf_seed_004`. The repo
+ships `reset-demo.ps1` (root) to clear `aeon_*` from both stores and re-verify
+the hero match; run it before a demo. (A code-level fix — excluding
+`status=design_analysis` from *grounding* retrieval while keeping it in the
+Risk Register + Assistant — is the durable alternative.)
 
 ## SSE event vocabulary (agent streams)
 

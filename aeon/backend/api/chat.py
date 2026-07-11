@@ -10,19 +10,16 @@ actual recall results — ChromaDB works without any API key, so even the mock
 chat cites real records.
 """
 import json
-import os
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from typing import Any
 
-import anthropic
-
+from core import llm
 from services.rerank import recall
 from services.graphrag import build_graph_context
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
-MODEL_ID = os.getenv("CLAUDE_MODEL_ID", "claude-opus-4-8")
 MAX_TURNS = 20  # cap history per session
 
 # session_id -> list[{"role", "content"}]  (in-memory, cleared on restart)
@@ -126,7 +123,7 @@ async def chat_stream(message: str, session_id: str = "default"):
             user_content += f"\n\n{graph['text']}"
         answer = ""
 
-        if not os.getenv("ANTHROPIC_API_KEY", "").strip():
+        if not llm.available():
             answer = _mock_answer(message, matches)
             graph_lines = _graph_summary_lines(graph["entities"])
             if graph_lines:
@@ -135,17 +132,14 @@ async def chat_stream(message: str, session_id: str = "default"):
                 yield f"data: {json.dumps({'type': 'text_delta', 'text': word + ' '})}\n\n"
         else:
             try:
-                client = anthropic.AsyncAnthropic()
-                async with client.messages.stream(
-                    model=MODEL_ID,
-                    max_tokens=1024,
+                async for text in llm.stream_text(
+                    history + [{"role": "user", "content": user_content}],
                     system=SYSTEM_PROMPT,
-                    messages=history + [{"role": "user", "content": user_content}],
-                ) as stream:
-                    async for text in stream.text_stream:
-                        if text:
-                            answer += text
-                            yield f"data: {json.dumps({'type': 'text_delta', 'text': text})}\n\n"
+                    max_tokens=1024,
+                ):
+                    if text:
+                        answer += text
+                        yield f"data: {json.dumps({'type': 'text_delta', 'text': text})}\n\n"
             except Exception as exc:
                 answer = _mock_answer(message, matches)
                 yield f"data: {json.dumps({'type': 'text_delta', 'text': answer})}\n\n"

@@ -68,14 +68,20 @@ Stored alongside each document and used by the re-ranker and the UI:
    per-line errors.
 3. **Live ingestion webhook** — `POST /api/ingest/claim`, one JSON claim per
    call. This is the external-system integration (PMS Console, feed simulator,
-   curl all use it).
+   curl, and the **JIRA import** `POST /api/jira/import` all use it). JIRA issues
+   are first seeded into a real project by `POST /api/jira/seed` (structured
+   fields encoded in labels + description) so a live import returns rich records.
 4. **Agent write-back** — `store_analysis_to_memory()` in `agents/graph.py`
    stores every design analysis (real or mock mode) with
-   `status=design_analysis`.
+   `status=design_analysis` (`aeon_*` ids). Note: these are *predictions*, not
+   evidence — see the grounding/self-reference note in [agent.md](agent.md) and
+   the `reset-demo.ps1` helper.
 
-Paths 2 and 3 share `store_claim()` in `services/ingest_service.py` (normalize
-→ upsert both stores → append to the ingest log); `created_at` is set to
-ingestion time, which feeds the re-ranker's recency bonus.
+Paths 2, 3, and the JIRA import share `store_claim()` in
+`services/ingest_service.py` (normalize → upsert both stores → append to the
+ingest log); `created_at` is set to ingestion time, which feeds the re-ranker's
+recency bonus. Seed records span thermal/powertrain; ingested claims broaden the
+graph to 12 subsystems.
 
 ### Read paths
 
@@ -120,13 +126,18 @@ action increments each time another record resolves to it.
 The driver runs synchronously; every call is wrapped in `asyncio.to_thread` so
 the FastAPI event loop never blocks.
 
-### Neo4j cold-start race
+### Neo4j cold-start race (now self-healing)
 
-Known gotcha (inherited from the original Aeon, self-documented in CLAUDE.md):
-on the **first boot with fresh volumes**, Neo4j's bolt port comes up *after* the
-backend singleton tried to connect, so `Neo4jStore` enters no-op mode. Symptom:
-`POST /api/memory/seed` reports `neo4j_stored: 0` while `chromadb_stored: 16`.
-Fix: `docker compose restart backend`, then re-seed.
+Known gotcha (inherited from the original Aeon): on the **first boot with fresh
+volumes**, Neo4j's bolt port comes up *after* the backend singleton tried to
+connect, so `Neo4jStore` initially enters no-op mode. Symptom: `POST
+/api/memory/seed` reports `neo4j_stored: 0` while `chromadb_stored: 16`.
+
+`Neo4jStore` now **self-heals**: `_ensure_driver()` retries the connection
+(throttled to once every 5 s) on the next store/read call, so the graph recovers
+on its own without a backend restart — every public async method guards on
+`self.driver is None and not await asyncio.to_thread(self._ensure_driver)`. If it
+still reports 0, check the backend log for `[Neo4jStore] Connection failed`.
 
 ### Failure mode
 

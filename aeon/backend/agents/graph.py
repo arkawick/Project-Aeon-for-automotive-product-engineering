@@ -11,21 +11,18 @@ cites matches ("matches warranty record wf_seed_004 from 8 months ago"),
 and writes its own result back so the system improves over time.
 """
 import json
-import os
 import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator, TypedDict, Annotated
 import operator
 
-import anthropic
 from langgraph.graph import StateGraph, END, START
 
+from core import llm
 from core.instances import chroma as chroma_store, neo4j as neo4j_store
 from data import thermal_domain
 from services.rerank import recall
-
-MODEL_ID = os.getenv("CLAUDE_MODEL_ID", "claude-opus-4-8")
 
 # ---------------------------------------------------------------------------
 # State definition
@@ -428,9 +425,8 @@ async def search_memory_node(state: AgentState) -> dict:
 
 
 async def call_claude_node(state: AgentState) -> dict:
-    """Call Claude API with streaming — yields text_delta events per token."""
-    client = anthropic.AsyncAnthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-
+    """Call the LLM (Claude or Azure OpenAI) with tool-calling — surfaces
+    text_delta events and the tool calls the model wants to make."""
     system = DEEP_RESEARCH_PROMPT if state.get("mode") == "research" else SYSTEM_PROMPT
     if state.get("memory_context"):
         system += f"\n\n{state['memory_context']}"
@@ -442,24 +438,17 @@ async def call_claude_node(state: AgentState) -> dict:
 
     events: list[dict] = [{"type": "node_start", "node": "call_claude", "message": "Consulting AI..."}]
 
-    async with client.messages.stream(
-        model=MODEL_ID,
-        max_tokens=4096,
-        system=system,
-        tools=TOOL_SCHEMAS,
-        messages=messages,
-    ) as stream:
-        async for text in stream.text_stream:
-            if text:
-                events.append({"type": "text_delta", "text": text, "message": text})
-        response = await stream.get_final_message()
+    turn = await llm.run_turn(messages, system=system, tools=TOOL_SCHEMAS, max_tokens=4096)
+    for chunk in turn.text_chunks:
+        if chunk:
+            events.append({"type": "text_delta", "text": chunk, "message": chunk})
 
-    messages.append({"role": "assistant", "content": response.content})
+    messages.append(turn.assistant_message)
 
-    tool_names = [b.name for b in response.content if hasattr(b, "name") and b.type == "tool_use"]
+    tool_names = [tc.name for tc in turn.tool_calls]
     events.append({
         "type": "claude_response",
-        "stop_reason": response.stop_reason,
+        "stop_reason": turn.stop_reason,
         "tool_calls": tool_names,
         "message": f"AI wants to call: {', '.join(tool_names)}" if tool_names else "AI is synthesizing...",
     })
@@ -467,47 +456,44 @@ async def call_claude_node(state: AgentState) -> dict:
     return {
         "messages": messages,
         "events": events,
-        "_claude_response": response,
+        "_claude_response": turn,
         "iteration": state.get("iteration", 0) + 1,
     }
 
 
 async def execute_tools_node(state: AgentState) -> dict:
-    """Execute all tool calls from the last Claude response."""
-    response = state["_claude_response"]
+    """Execute all tool calls from the last LLM turn."""
+    turn = state["_claude_response"]
     messages = list(state["messages"])
     actions_taken: list[str] = []
     events: list[dict] = [{"type": "node_start", "node": "execute_tools", "message": "Gathering evidence..."}]
     tool_results = []
 
-    for block in response.content:
-        if block.type != "tool_use":
-            continue
-
-        tool_fn = TOOL_MAP.get(block.name)
+    for call in turn.tool_calls:
+        tool_fn = TOOL_MAP.get(call.name)
         events.append({
             "type": "tool_call",
-            "tool": block.name,
-            "args": block.input,
-            "message": f"Calling {block.name}...",
+            "tool": call.name,
+            "args": call.input,
+            "message": f"Calling {call.name}...",
         })
 
         if tool_fn:
-            result = await tool_fn(**block.input)
-            actions_taken.append(f"{block.name}({json.dumps(block.input)[:60]})")
+            result = await tool_fn(**call.input)
+            actions_taken.append(f"{call.name}({json.dumps(call.input)[:60]})")
         else:
-            result = {"error": f"Unknown tool: {block.name}"}
+            result = {"error": f"Unknown tool: {call.name}"}
 
-        summary = _summarize_tool_result(block.name, result)
+        summary = _summarize_tool_result(call.name, result)
         events.append({
             "type": "tool_result",
-            "tool": block.name,
+            "tool": call.name,
             "summary": summary,
-            "message": f"{block.name} → {summary}",
+            "message": f"{call.name} → {summary}",
         })
         tool_results.append({
             "type": "tool_result",
-            "tool_use_id": block.id,
+            "tool_use_id": call.id,
             "content": json.dumps(result)[:8000],
         })
 
@@ -522,17 +508,12 @@ def _risk_level(score: int) -> str:
 
 async def synthesize_node(state: AgentState) -> dict:
     """Parse Claude's final response into the structured result."""
-    response = state["_claude_response"]
+    turn = state["_claude_response"]
     actions_taken = state.get("actions_taken", [])
     memory_matches = state.get("memory_matches", [])
     events: list[dict] = [{"type": "node_start", "node": "synthesize", "message": "Synthesizing risk assessment..."}]
 
-    result: dict | None = None
-    for block in response.content:
-        if hasattr(block, "text"):
-            result = _extract_json(block.text)
-            if result:
-                break
+    result: dict | None = _extract_json(turn.text) if turn else None
 
     if not result:
         # Best-effort result from memory alone
@@ -654,9 +635,9 @@ MAX_ITERATIONS = 8
 MAX_RESEARCH_ITERATIONS = 15
 
 def _should_continue(state: AgentState) -> str:
-    response = state.get("_claude_response")
+    turn = state.get("_claude_response")
     limit = MAX_RESEARCH_ITERATIONS if state.get("mode") == "research" else MAX_ITERATIONS
-    if response and response.stop_reason == "tool_use" and state.get("iteration", 0) < limit:
+    if turn and turn.stop_reason == "tool_use" and state.get("iteration", 0) < limit:
         return "execute_tools"
     return "synthesize"
 
@@ -794,7 +775,7 @@ _MOCK_RESEARCH_RESULT = {
 
 async def run_graph(query: str, context: dict = {}, mode: str = "quick") -> dict[str, Any]:
     """Run the full LangGraph agent and return the structured result."""
-    if not os.getenv("ANTHROPIC_API_KEY", "").strip():
+    if not llm.available():
         mock = _MOCK_RESEARCH_RESULT if mode == "research" else _MOCK_RESULT
         try:
             await store_analysis_to_memory(mock, query, context)  # register still fills in mock mode
@@ -826,7 +807,7 @@ async def run_graph(query: str, context: dict = {}, mode: str = "quick") -> dict
 async def stream_graph(query: str, context: dict = {}, mode: str = "quick") -> AsyncIterator[dict[str, Any]]:
     """Stream LangGraph node events as they happen. Yields dicts for SSE."""
     mock_result = _MOCK_RESEARCH_RESULT if mode == "research" else _MOCK_RESULT
-    if not os.getenv("ANTHROPIC_API_KEY", "").strip():
+    if not llm.available():
         yield {"type": "node_start", "node": "search_memory", "message": "Searching failure memory..."}
         yield {
             "type": "memory_results",

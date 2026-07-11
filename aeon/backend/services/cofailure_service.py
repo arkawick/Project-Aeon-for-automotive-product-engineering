@@ -11,15 +11,11 @@ SSE contract: async generator yielding {type: step|result|error} events.
 from __future__ import annotations
 
 import json as _json
-import os
 from itertools import combinations
 from typing import Any, AsyncIterator
 
-import anthropic
-
+from core import llm
 from data.thermal_domain import FAILURE_RECORDS, get_component
-
-MODEL_ID = os.getenv("CLAUDE_MODEL_ID", "claude-opus-4-8")
 
 MILEAGE_BAND = 25_000  # records within this band on the same platform count as co-occurring
 
@@ -64,22 +60,18 @@ async def _ai_coupling_insight(pairs: list[dict]) -> str:
         "(coolant chemistry, pressure cycling, control calibration) rather than independent wear. "
         "Treat the top pairs as a single review unit in DFMEA."
     )
-    if not os.getenv("ANTHROPIC_API_KEY", "").strip() or not pairs:
+    if not llm.available() or not pairs:
         return fallback
     try:
-        client = anthropic.AsyncAnthropic()
-        msg = await client.messages.create(
-            model=MODEL_ID, max_tokens=512,
-            messages=[{
-                "role": "user",
-                "content": (
-                    "You are a reliability engineer. In 3-4 sentences, explain the engineering "
-                    "significance of these co-failure couplings from warranty data and what a "
-                    "design team should do about them:\n" + _json.dumps(pairs[:6], indent=2)
-                ),
-            }],
-        )
-        return next((b.text for b in msg.content if hasattr(b, "text")), fallback)
+        text = await llm.complete([{
+            "role": "user",
+            "content": (
+                "You are a reliability engineer. In 3-4 sentences, explain the engineering "
+                "significance of these co-failure couplings from warranty data and what a "
+                "design team should do about them:\n" + _json.dumps(pairs[:6], indent=2)
+            ),
+        }], max_tokens=512)
+        return text or fallback
     except Exception:
         return fallback
 

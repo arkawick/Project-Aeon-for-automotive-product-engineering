@@ -1,4 +1,5 @@
 import os
+import time
 import asyncio
 from typing import Any
 
@@ -20,9 +21,12 @@ class Neo4jStore:
         self.user = os.getenv("NEO4J_USER", "neo4j")
         self.password = os.getenv("NEO4J_PASSWORD", "aeon_neo4j")
         self.driver = None
+        self._last_connect_attempt = 0.0
+        self._reconnect_cooldown = 5.0  # seconds between reconnect attempts
         self._connect()
 
     def _connect(self):
+        self._last_connect_attempt = time.monotonic()
         try:
             from neo4j import GraphDatabase
 
@@ -34,6 +38,18 @@ class Neo4jStore:
         except Exception as exc:
             print(f"[Neo4jStore] Connection failed: {exc}. Running in no-op mode.")
             self.driver = None
+
+    def _ensure_driver(self) -> bool:
+        """Self-heal the cold-start race: if the driver never came up (Neo4j's
+        bolt port lagged the backend at boot), retry the connection here instead
+        of no-op'ing for the rest of the process life. Throttled so a genuinely
+        down Neo4j doesn't get hammered on every call. Returns True if usable."""
+        if self.driver is not None:
+            return True
+        if time.monotonic() - self._last_connect_attempt < self._reconnect_cooldown:
+            return False
+        self._connect()
+        return self.driver is not None
 
     # ------------------------------------------------------------------
     # Sync helpers (run inside asyncio.to_thread)
@@ -186,7 +202,7 @@ class Neo4jStore:
         corrective_action: str,
         severity: str = "medium",
     ) -> bool:
-        if self.driver is None:
+        if self.driver is None and not await asyncio.to_thread(self._ensure_driver):
             return False
         try:
             return await asyncio.to_thread(
@@ -198,7 +214,7 @@ class Neo4jStore:
             return False
 
     async def find_failure_modes(self, component_id: str) -> dict[str, Any]:
-        if self.driver is None:
+        if self.driver is None and not await asyncio.to_thread(self._ensure_driver):
             return {"component_id": component_id, "records": []}
         try:
             return await asyncio.to_thread(self._sync_find_failure_modes, component_id)
@@ -207,7 +223,7 @@ class Neo4jStore:
             return {"component_id": component_id, "records": []}
 
     async def get_mode_history(self, failure_mode: str) -> list[dict[str, Any]]:
-        if self.driver is None:
+        if self.driver is None and not await asyncio.to_thread(self._ensure_driver):
             return []
         try:
             return await asyncio.to_thread(self._sync_get_mode_history, failure_mode)
@@ -216,7 +232,7 @@ class Neo4jStore:
             return []
 
     async def get_record_graph(self, record_id: str) -> dict[str, Any]:
-        if self.driver is None:
+        if self.driver is None and not await asyncio.to_thread(self._ensure_driver):
             return {"nodes": [], "edges": []}
         try:
             return await asyncio.to_thread(self._sync_get_record_graph, record_id)
@@ -225,7 +241,7 @@ class Neo4jStore:
             return {"nodes": [], "edges": []}
 
     async def get_full_graph(self) -> dict[str, Any]:
-        if self.driver is None:
+        if self.driver is None and not await asyncio.to_thread(self._ensure_driver):
             return {"nodes": [], "edges": []}
         try:
             return await asyncio.to_thread(self._sync_get_full_graph)
@@ -234,7 +250,7 @@ class Neo4jStore:
             return {"nodes": [], "edges": []}
 
     async def get_top_failure_modes(self, limit: int = 10) -> list[dict[str, Any]]:
-        if self.driver is None:
+        if self.driver is None and not await asyncio.to_thread(self._ensure_driver):
             return []
         try:
             return await asyncio.to_thread(self._sync_get_top_failure_modes, limit)

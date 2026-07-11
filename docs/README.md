@@ -37,7 +37,7 @@ for automotive subsystems (thermal management, with a powertrain cameo).
 
 ```bash
 cd aeon
-cp backend/.env.example backend/.env   # optionally add ANTHROPIC_API_KEY
+cp backend/.env.example backend/.env   # optionally add an LLM key (Anthropic or Azure OpenAI)
 docker compose up -d                    # backend :8000, frontend :3000, chromadb :8001, neo4j :7474
 curl -X POST http://localhost:8000/api/memory/seed
 ```

@@ -39,7 +39,14 @@ async def create_ticket(body: TicketRequest) -> dict[str, Any]:
 
 
 class ImportRequest(BaseModel):
-    max_results: int = 10
+    max_results: int = 60
+
+
+@router.post("/seed")
+async def seed_issues() -> dict[str, Any]:
+    """Push the curated quality issues into the real Jira project (idempotent by
+    summary) so a subsequent live import round-trips rich, graph-enriching data."""
+    return await jira_service.seed_issues()
 
 
 @router.post("/import")

@@ -27,9 +27,10 @@ agent-written alike.
 
 ## AI insight
 
-After mining, one Claude call summarizes the engineering significance of the
-top pairs (shared coolant loop, common root causes like coolant chemistry or
-pressure cycling, DFMEA implication). Static fallback text without a key.
+After mining, one LLM call (via `core/llm.py` — Claude or Azure OpenAI)
+summarizes the engineering significance of the top pairs (shared coolant loop,
+common root causes like coolant chemistry or pressure cycling, DFMEA
+implication). Static fallback text without a provider configured.
 
 ## UI structure
 

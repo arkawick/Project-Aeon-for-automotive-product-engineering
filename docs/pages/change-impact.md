@@ -32,7 +32,7 @@ as it builds the graph:
    cyan Failure Memory banner and add `RECALLS` edges from the change node.
    If the evidence filter had to fall back, the step message says so
    (`used_fallback`).
-5. **risk** — Claude renders a verdict (`risk_level`, `risk_score`, `verdict`,
+5. **risk** — the LLM renders a verdict (`risk_level`, `risk_score`, `verdict`,
    `recommendation`) from the assembled evidence JSON; deterministic mock
    fallback without a key (HIGH if historical failures exist on the impacted
    set, MEDIUM otherwise).

@@ -14,7 +14,7 @@ then returns a probabilistic risk assessment with recommendations.
    example queries when idle. Enter runs; Shift+Enter newlines.
 2. **Agent trace** — a live console of the agent's work, fed by SSE events:
    node starts ("Searching failure memory…"), memory results (cyan dot),
-   memory write confirmation (green dot), and Claude's token stream
+   memory write confirmation (green dot), and the model's token stream
    (`text_delta` events appended to a typing indicator). This panel is what
    makes the agent *legible* — judges watch it think.
 3. **Risk banner** — level + score + confidence, the summary (which cites
@@ -51,11 +51,17 @@ The EventSource is closed on unmount/abort (`esRef` + cleanup effect).
 
 ## Mock vs live
 
-Without `ANTHROPIC_API_KEY` the backend streams a scripted but fully populated
-result (cavitation scenario) with simulated token streaming — the page is
-indistinguishable in structure. With a key, everything is generated live from
-recalled evidence. Both paths write the analysis to memory, so the Risk
-Register gains a row either way.
+Without an LLM provider configured (no Anthropic or Azure OpenAI key) the
+backend streams a scripted but fully populated result (cavitation scenario) with
+simulated token streaming — the page is indistinguishable in structure. With a
+provider set (`LLM_PROVIDER` / auto-detect), everything is generated live from
+recalled evidence via `core/llm.py` (Claude or Azure OpenAI). Both paths write
+the analysis to memory, so the Risk Register gains a row either way.
+
+Note: because live runs write the analysis back as an `aeon_*` record, repeated
+runs of the same query can eventually out-rank the seed warranty records in
+recall — run `reset-demo.ps1` before a demo to restore the `wf_seed_004` hero
+match (see [../agent.md](../agent.md)).
 
 ## Demo script
 

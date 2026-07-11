@@ -69,7 +69,7 @@ values**:
 |---|---|---|
 | Change Impact "strong match" banner | `similarity ≥ 0.45` | shows the recall banner |
 | Agent best-match event + result `memory_match` | `similarity ≥ 0.5` | "Found strong match: …" |
-| Agent prompt citation rule | ≥ 50% | Claude must cite the record |
+| Agent prompt citation rule | ≥ 50% | the LLM must cite the record |
 
 Reference behavior on the demo query ("Increase impeller speed by 15%...",
 component=coolant_pump): `wf_seed_004` ≈ 0.58 blended (0.56 cosine),

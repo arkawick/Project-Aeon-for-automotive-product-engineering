@@ -87,7 +87,8 @@ system and POSTs to `/ingest/claim`.
 |---|---|---|
 | GET | `/jira/status` | `{status: live\|mock, base_url, project_key}` — live requires `JIRA_BASE_URL`/`JIRA_EMAIL`/`JIRA_API_TOKEN` |
 | POST | `/jira/ticket` | Outbound (human-in-the-loop — called only from UI buttons): body `{summary, description, risk_level, record_id?, labels?}` → creates an issue (priority mapped from risk level). Returns `{key, url, mock}`. Mock without credentials; degrades to mock on live failure. |
-| POST | `/jira/import` | Inbound: body `{max_results}` → fetches project issues (canned mock issues without credentials), maps them to claims, ingests via the shared `store_claim()` path (source `jira` in the ingest log) |
+| POST | `/jira/seed` | Pushes the curated quality issues (`MOCK_JIRA_ISSUES`) into the real Jira project, encoding component/subsystem/failure_mode/severity in **labels** (`cmp__`/`sub__`/`mode__`/`sev__`) and root-cause/corrective-action/platform in the **description**. Idempotent by summary. Returns `{configured, created, skipped, keys, errors, project}`. Enables a rich live round-trip. |
+| POST | `/jira/import` | Inbound: body `{max_results}` (default 60) → JQL-fetches project issues **filtered to the `aeon-quality` label** so only seeded issues import (canned mock issues without credentials, or if none seeded yet), decodes their labels/description back into structured claims, ingests via the shared `store_claim()` path (source `jira` in the ingest log). Returns `{fetched, imported, chromadb_stored, neo4j_stored, records, mock}`. |
 
 **Connecting real Jira (free):** Jira Cloud's Free plan (up to 10 users) and its
 REST API cost nothing. Create a free site at atlassian.com, a project, and an
@@ -96,13 +97,23 @@ API token (id.atlassian.com → Security → API tokens), then set `JIRA_BASE_UR
 in `aeon/backend/.env` and `docker compose up -d backend`. Outbound uses
 `POST /rest/api/3/issue`; inbound uses `POST /rest/api/3/search/jql` (the current
 endpoint — the deprecated `GET /rest/api/3/search` is tried as a fallback for
-older instances). Both degrade to mock on any failure, so the demo never breaks.
+older instances). Because a real project is full of generic tickets that carry no
+engineering fields, seed first (`POST /api/jira/seed`) then import — the
+structured label/description round-trip is what makes a live import enrich the
+graph. Both degrade to mock on any failure, so the demo never breaks.
 
 ## Integrations — `api/integrations.py`
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/integrations/status` | `{chromadb:{status,records}, neo4j:{status}, claude_api:{status,model}}` — `live` vs `mock` per dependency |
+| GET | `/integrations/status` | `{chromadb:{status,records}, neo4j:{status}, claude_api:{status,provider,model}}` — `live` vs `mock` per dependency. The `claude_api` slot is the generic LLM: `provider` is `anthropic`/`azure`/`mock` and `model` the active model id. |
+
+**Choosing an LLM provider:** set one of the following in `aeon/backend/.env`
+(then `docker compose up -d backend`), or leave everything blank for mock mode:
+
+- **Anthropic:** `ANTHROPIC_API_KEY` (+ optional `CLAUDE_MODEL_ID`, default `claude-opus-4-8`).
+- **Azure OpenAI:** `AZURE_OPENAI_ENDPOINT` + `AZURE_OPENAI_API_KEY` (+ `AZURE_OPENAI_DEPLOYMENT`, default `gpt-5-mini`; `AZURE_OPENAI_API_VERSION`, default `2024-12-01-preview`). The endpoint may be a standard `*.openai.azure.com` resource or a custom API-Management gateway URL up to the deployment segment — either works.
+- `LLM_PROVIDER=azure|anthropic` forces one; blank auto-detects (Azure key wins).
 
 ## Smoke test
 
