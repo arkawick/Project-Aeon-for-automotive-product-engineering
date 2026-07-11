@@ -10,6 +10,8 @@ the schema generalizes).
 store of past failures ("this matches warranty record wf_seed_004 from 8 months ago —
 87% similar"), and every analysis is written back so the system gets smarter.
 
+![Aeon Demo](demo.gif)
+
 ## Problem
 
 - Failure risks are identified late (testing / production stage)
